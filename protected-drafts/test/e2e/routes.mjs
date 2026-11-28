@@ -394,6 +394,8 @@ try {
           return { found: !!a, text: [...(a?.childNodes ?? [])].find(n => n.nodeType === 3)?.textContent.trim() ?? "", live: a?.querySelector(".n")?.textContent.trim() ?? "" };
         });
         ok(!why && link.found && link.text === "Home" && link.live === "3 LIVE", `${label}: the menu's Home link says Home, with 3 LIVE`, why || JSON.stringify(link));
+        // The menu slides in (styles.css: .drawer[open] runs dr-in for .28s, its ::backdrop dr-fade); click only once it has stopped
+        why = why || await p.waitForFunction(() => document.getElementById("navDrawer")?.getAnimations({ subtree: true }).length === 0, { timeout: 5000 }).then(() => "", () => "the menu's slide-in didn't finish");
         why = why || await tryClick(p, '#navDrawer .dr-link[data-go="home"]');
         if (!why) why = await p.waitForFunction(() => document.getElementById("home")?.hidden === false && document.getElementById("navDrawer")?.open === false, { timeout: 5000 }).then(() => "", () => "Home didn't show with the menu closed");
         const went = await p.evaluate(() => ({ home: document.getElementById("home")?.hidden === false, closed: document.getElementById("navDrawer")?.open === false }));
@@ -624,7 +626,7 @@ try {
       ok(home.cardWiring, `${label}: each Latest card opens only from its headline, with a heart for its story and a comment count`, `${home.cardIds.length} cards`);
       ok(home.cardPills === 0, `${label}: no Latest card has a pill`, `${home.cardPills} pills`);
       ok(home.stampFonts.length > 0 && home.stampFonts.every(f => f === home.bodyFont && !/JetBrains Mono|monospace/i.test(f)), `${label}: the Latest stamp is in the body font, not mono`, [...new Set(home.stampFonts)].join(" | ") || "no stamps");
-      ok(home.firstTitle === "A story that has settled", `${label}: the first Latest row is the settled story`, home.firstTitle);
+      ok(home.firstTitle === "A story that has settled", `${label}: the first Latest card is the settled story`, home.firstTitle);
       ok(home.railHeads === JSON.stringify(["Weather", "Weather watches and statements", "Notices"]), `${label}: the Right now heads are Weather, watches and statements, then Notices`, home.railHeads);
       ok(home.wx && home.wxText.includes("15°C") && home.wxText.includes("Sunny") && home.wxAbout.includes("feels like 15°C"), `${label}: the rail's weather row links to Environment Canada`, `${home.wxText.trim()} | ${home.wxAbout}`);
       ok(home.railText.includes("Rainfall watch in effect") && !home.railText.includes("Wind warning in effect"), `${label}: the rail lists the weather watch, not the warning`);
@@ -668,7 +670,7 @@ try {
       ok(JSON.stringify([...noRepeat.ids].sort()) === JSON.stringify(["e2e-notice", "hw-e2e-changed", "hw-e2e-shutoff"]) && noRepeat.hrefs, `${label}: the rail shows the notices the alert bar doesn't hold`, noRepeat.ids.join(", "));
       ok(noRepeat.bar.includes("hw-e2e-boil") && noRepeat.ids.length > 0 && noRepeat.ids.every(id => !noRepeat.bar.includes(id)), `${label}: no notice in the rail is also in the alert bar`, `rail ${noRepeat.ids.join(", ")}; bar ${noRepeat.bar.join(", ")}`);
 
-      // A Latest row opens its story, the way readers get there
+      // A Latest card opens its story, the way readers get there
       {
         const f = await open("home");
         await f.waitForSelector('#feed [data-article="e2e-article"]', { timeout: 5000 }).catch(() => {});
@@ -679,7 +681,7 @@ try {
           await wait(600);
         }
         const hash = await f.evaluate(() => location.hash);
-        ok(hash === "#article-e2e-article" && await heading(f, "A story that has settled") === "A story that has settled" && await view(f) === "article", `${label}: clicking a Latest row opens its story`, `${hash} ${await view(f)}`);
+        ok(hash === "#article-e2e-article" && await heading(f, "A story that has settled") === "A story that has settled" && await view(f) === "article", `${label}: clicking a Latest card opens its story`, `${hash} ${await view(f)}`);
         await f.close();
       }
 
@@ -785,9 +787,14 @@ try {
     {
       const p = await open("home");
       await p.waitForFunction(() => document.querySelectorAll("#feed .latest-card").length === 3, { timeout: 10000 }).catch(() => {});
+      // Until /api/me has answered, the app doesn't know it's signed out and a tap sends the like (the 401 shows the note).
+      // loadMe sets S.me and then calls renderMeButton, which turns #meBtn from index.html's "Your profile" to "Sign in"
+      // when no one is signed in: so "Sign in" means S.me is settled as signed out, and the tap must send nothing.
+      const known = await p.waitForFunction(() => !!document.querySelector('#meBtn[aria-label="Sign in"]'), { timeout: 10000 })
+        .then(() => "", () => "the page never settled as signed out (#meBtn didn't read Sign in)");
       const likeCalls = [];
       p.on("request", r => { try { if (/\/like$/.test(new URL(r.url()).pathname)) likeCalls.push(`${r.method()} ${r.url()}`); } catch { /* not a URL */ } });
-      const why = await tryClick(p, '#feed .like[data-like="e2e-article"]');
+      const why = known || await tryClick(p, '#feed .like[data-like="e2e-article"]');
       if (!why) await p.waitForFunction(() => (document.querySelector("body > .page-note")?.textContent.trim() ?? "") !== "", { timeout: 5000 }).catch(() => {});
       await wait(300);
       const note = await p.evaluate(() => {
@@ -806,13 +813,15 @@ try {
       const ctx = await browser.createBrowserContext();
       const HEART = '#feed .like[data-like="e2e-article"]', LIKER = "s_e2e_liker";
       try {
+        // The context's own cookie call (the page-level one is deprecated), on this run's host, before any page loads
+        const cookieWhy = await ctx.setCookie({ name: "th_session", value: LIKER, domain: new URL(B).hostname, path: "/" })
+          .then(() => "", e => `couldn't set the session cookie: ${String(e?.message ?? e).split("\n")[0]}`);
         const p = await ctx.newPage();
         p.on("pageerror", e => errors.push(`${label} #home (signed in): ${e.message}`));
         await p.setViewport({ width, height, isMobile: width < 500, hasTouch: width < 500 });
-        await p.setCookie({ name: "th_session", value: LIKER, url: B });
         await p.goto(`${B}/#home`, { waitUntil: "load" });
         // index.html starts #meBtn as "Your profile"; once S.me loads it reads "Your profile (E2E Liker)"
-        const ready = await p.waitForFunction(sel => !!document.querySelector('#meBtn[aria-label^="Your profile ("]') && !!document.querySelector(sel), { timeout: 10000 }, HEART)
+        const ready = cookieWhy || await p.waitForFunction(sel => !!document.querySelector('#meBtn[aria-label^="Your profile ("]') && !!document.querySelector(sel), { timeout: 10000 }, HEART)
           .then(() => "", () => "not signed in, or no heart for e2e-article");
         const read = () => p.evaluate(() => {
           const bs = [...document.querySelectorAll('[data-like="e2e-article"]')];
@@ -851,10 +860,10 @@ try {
       const p = await open("article-e2e-api-archived");
       const h = await heading(p, "An API story that has settled");
       const [page, server] = await Promise.all([
-        p.evaluate(() => { const bs = [...document.querySelectorAll('#article .like[data-like="e2e-api-archived"]')]; return { n: bs.length, count: bs[0]?.querySelector("b")?.textContent.trim() ?? "" }; }),
+        p.evaluate(() => { const bs = [...document.querySelectorAll("#article .like[data-like]")]; return { n: bs.length, id: bs[0]?.dataset.like ?? "", count: bs[0]?.querySelector("b")?.textContent.trim() ?? "" }; }),
         storyLikes("e2e-api-archived"),
       ]);
-      ok(h === "An API story that has settled" && page.n === 1 && /^\d+$/.test(page.count) && Number(page.count) === server?.count, `${label}: an archived article's page has one heart with its count`, `${h}; ${page.n} hearts, count ${page.count}, server ${JSON.stringify(server)}`);
+      ok(h === "An API story that has settled" && page.n === 1 && page.id === "e2e-api-archived" && /^\d+$/.test(page.count) && Number(page.count) === server?.count, `${label}: an archived article's page has one heart with its count`, `${h}; ${page.n} hearts, for ${page.id}, count ${page.count}, server ${JSON.stringify(server)}`);
       await p.close();
       const n = await open("article-e2e-notice");
       const nh = await heading(n, "A notice about a road");
