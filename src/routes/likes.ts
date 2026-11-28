@@ -11,24 +11,18 @@ const toLikes = (r: LikesRow | null | undefined): Likes => ({ count: r?.n ?? 0, 
 
 const likesStmt = (env: Env, storyId: string, userId: string | null) => env.DB.prepare(LIKES_SQL).bind(userId, storyId);
 
-/** One story's likes. `userId` is the signed-in reader, or null. */
-export async function likesFor(env: Env, storyId: string, userId: string | null): Promise<Likes> {
-  return toLikes(await likesStmt(env, storyId, userId).first<LikesRow>());
-}
+/**
+ * Likes as two correlated columns of a story query over `stories s`, so they count exactly the rows that query returns.
+ * Bind the signed-in reader's id, or null, to its one `?`, before the query's own parameters. `user_id = NULL` is never
+ * true, so like_mine is 0 when signed out. The story_likes primary key (story_id, user_id) covers both lookups.
+ */
+export const LIKES_COLUMNS = `(SELECT COUNT(*) FROM story_likes l WHERE l.story_id = s.id) AS like_count,
+         EXISTS(SELECT 1 FROM story_likes l WHERE l.story_id = s.id AND l.user_id = ?) AS like_mine`;
 
-/** Every liked story in the feed, in one grouped statement: rows of story_id, n and mine. Stories with no likes have no row. */
-export const feedLikesStmt = (env: Env, userId: string | null) => env.DB.prepare(
-  // The subquery must match the feed query in routes/stories.ts: same stages, same order, same limit
-  `SELECT story_id, COUNT(*) AS n, MAX(user_id = ?) AS mine
-     FROM story_likes
-    WHERE story_id IN (SELECT id FROM stories WHERE stage IN ('developing', 'archived') ORDER BY published_at DESC LIMIT 200)
-    GROUP BY story_id`,
-).bind(userId);
+export type LikesColumns = { like_count: number; like_mine: number };
 
-export type FeedLikesRow = { story_id: string; n: number; mine: number | null };
-
-/** Likes for a feed story from the grouped rows, keyed by story id. */
-export const feedLikes = (rows: Map<string, FeedLikesRow>, storyId: string): Likes => toLikes(rows.get(storyId));
+/** Likes from a row that selected LIKES_COLUMNS. */
+export const likesOut = (r: LikesColumns): Likes => ({ count: r.like_count ?? 0, mine: r.like_mine === 1 });
 
 const LIKE_LIMIT = 120, LIKE_WINDOW_MS = 3_600_000;
 

@@ -384,22 +384,62 @@ describe("likes on the feed and the story page", () => {
       });
       return { env: { ...env, DB } as Env, prepared };
     };
-    const run = async () => {
+    // Every prepare counts, the session lookup included: signed out there is none, signed in there is one
+    const run = async (cookie?: string) => {
       const c = counted();
-      const r = await call(c.env, `${ORIGIN}/api/stories`, {});
+      const r = await call(c.env, `${ORIGIN}/api/stories`, cookie ? { headers: { cookie } } : {});
       expect(r.status).toBe(200);
-      return { n: (await r.json() as { stories: unknown[] }).stories.length, statements: c.prepared.length };
+      return { n: (await r.json() as { stories: unknown[] }).stories.length, statements: c.prepared };
     };
+    const cookie = await signIn("u_lk_q");
+    // signIn stores the session raw, so the first request takes currentUser's one-time upgrade to a hashed id (two
+    // more statements). Make it here, so the counts below are for a session as stored today.
+    await feed(cookie);
     await makeStory("lk-q0");
     await makeUser("u_lk_x");
     await seedLike("lk-q0", "u_lk_x");
-    const one = await run();
+    const one = await run(), oneIn = await run(cookie);
     for (let i = 1; i < 6; i++) { await makeStory(`lk-q${i}`); await seedLike(`lk-q${i}`, "u_lk_x"); }
-    const six = await run();
-    expect(one.n).toBe(1);
-    expect(six.n).toBe(6);
-    expect(six.statements).toBe(one.statements);
-    expect(one.statements).toBe(2);
+    const six = await run(), sixIn = await run(cookie);
+    expect([one.n, oneIn.n, six.n, sixIn.n]).toEqual([1, 1, 6, 6]);
+    expect(one.statements).toHaveLength(1);
+    expect(six.statements).toHaveLength(1);
+    expect(oneIn.statements).toHaveLength(2);
+    expect(sixIn.statements).toHaveLength(2);
+    expect(oneIn.statements[0]).toContain("FROM sessions");
+    expect(sixIn.statements[0]).toContain("FROM sessions");
+  });
+  it("counts likes for exactly the stories the feed returns, across a published_at tie at the 200th place", { timeout: 60_000 }, async () => {
+    const T = iso(1000 * HOUR);
+    const ids: string[] = [];
+    // 195 newer stories, then 12 sharing one published_at (places 196 to 207, across the cutoff), then 5 older ones
+    for (let i = 0; i < 195; i++) { ids.push(`lk-b${i}`); await makeStory(`lk-b${i}`, { publishedAt: iso((i + 1) * HOUR) }, i % 2 ? { stage: "archived" } : {}); }
+    for (let i = 195; i < 207; i++) { ids.push(`lk-b${i}`); await makeStory(`lk-b${i}`, { publishedAt: T }, i % 2 ? { stage: "archived" } : {}); }
+    for (let i = 207; i < 212; i++) { ids.push(`lk-b${i}`); await makeStory(`lk-b${i}`, { publishedAt: iso((i + 1000) * HOUR) }); }
+    const me = await signIn("u_lk_b0");
+    const users = ["u_lk_b0", "u_lk_b1", "u_lk_b2"];
+    for (const id of users.slice(1)) await makeUser(id);
+    // Every story is liked: story i by users[i % 3 ..], so its count is 3 - i % 3 and it's mine when i % 3 is 0
+    const want = new Map<string, { count: number; mine: boolean }>();
+    const inserts: D1PreparedStatement[] = [];
+    ids.forEach((id, i) => {
+      const likers = users.slice(i % 3);
+      for (const u of likers) inserts.push(env.DB.prepare("INSERT INTO story_likes (story_id, user_id, created_at) VALUES (?, ?, ?)").bind(id, u, Date.now()));
+      want.set(id, { count: likers.length, mine: i % 3 === 0 });
+    });
+    await env.DB.batch(inserts);
+    for (const cookie of [undefined, me]) {
+      const stories = await feed(cookie);
+      expect(stories).toHaveLength(200);
+      const tied = stories.filter(s => Number(s.id.slice(4)) >= 195 && Number(s.id.slice(4)) < 207);
+      // The cutoff really falls inside the tie: some tied stories are served and some are not
+      expect(tied.length).toBe(5);
+      for (const s of stories) {
+        const w = want.get(s.id)!;
+        expect(s.likes, s.id).toEqual({ count: w.count, mine: cookie ? w.mine : false });
+        expect(s.likes.count, s.id).toBeGreaterThan(0);
+      }
+    }
   });
   it("leave a person's profile stories without a likes field", async () => {
     await makeUser("u_lk_desk", { provider: "newsroom", name: "The Desk" });
