@@ -1,5 +1,4 @@
-import { $, esc, fmt, hm as fmtHm, shortDate as fmtShortDate, fullDate, S, tms, loadingMsg, reducedMotion } from "../app.js";
-import * as app from "../app.js"; // a namespace import, so a missing likeButton is undefined, never a load error
+import { $, esc, fmt, hm as fmtHm, shortDate as fmtShortDate, fullDate, S, tms, loadingMsg, reducedMotion, likeButton } from "../app.js";
 import { noticeType, noticeSeverity } from "./notices.js";
 
 const VIEWER_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4.2" fill="currentColor"/><path d="M3.8 21c.9-4.2 4.2-6.6 8.2-6.6s7.3 2.4 8.2 6.6z" fill="currentColor"/></svg>';
@@ -289,10 +288,10 @@ function renderHome() {
       <span class="ft"><span class="ft-start"><time class="stamp${recentUpdate ? " upd" : ""}"${dt(stampAt(x))}>${esc(stamp(x))}</time> ${messages(r)}</span>${viewers}</span></button>`;
   }).join("");
   // A Latest card: the story opens from .lc-open only, so the heart beside it never opens the story.
-  // Site's app.likeButton builds the heart (and escapes the id); until app.js exports it, cards show no heart.
+  // Site's likeButton builds the heart (and escapes the id).
   const rows = feed.map(x => {
     const cmts = count(x.comments?.count);
-    return `<div class="latest-card"><button type="button" class="lc-open" data-article="${esc(x.id)}"><span class="tt">${esc(x.headline)}</span></button><time class="lc-stamp"${dt(stampAt(x))}>${esc(stamp(x))}</time><span class="lc-counts">${app.likeButton ? app.likeButton(x) : ""}<span class="cmts" role="img" aria-label="${esc(plural(cmts, "comment", "comments"))}">${BUBBLE_SVG}<b>${esc(cmts)}</b></span></span></div>`;
+    return `<div class="latest-card"><button type="button" class="lc-open" data-article="${esc(x.id)}"><span class="tt">${esc(x.headline)}</span></button><time class="lc-stamp"${dt(stampAt(x))}>${esc(stamp(x))}</time><span class="lc-counts">${likeButton(x)}<span class="cmts" role="img" aria-label="${esc(plural(cmts, "comment", "comments"))}">${BUBBLE_SVG}<b>${esc(cmts)}</b></span></span></div>`;
   }).join("");
 
   if (pins.length || !feed.length) {
