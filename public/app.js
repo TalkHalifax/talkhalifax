@@ -35,7 +35,7 @@ function ago(t) {
 
 // ---------- State ----------
 const S = {
-  me: null, providers: {}, stories: null, full: {}, weather: null, alerts: null, offline: false,
+  me: null, meKnown: false, providers: {}, stories: null, full: {}, weather: null, alerts: null, offline: false,
   sort: "active", current: "home", article: null, user: null, userFrom: null, users: {},
 };
 const reported = new Set(); // messages and comments this person has reported
@@ -103,7 +103,8 @@ function storeLikes(id, likes) {
 async function toggleLike(btn) {
   const id = btn.dataset.like;
   if (!id || liking.has(id)) return;
-  if (!S.me) return showNote(SIGN_IN_TO_LIKE, { near: btn });
+  // Only when /api/me has answered "signed out"; before it answers (or if it failed) the request goes, and a 401 shows the note
+  if (!S.me && S.meKnown) return showNote(SIGN_IN_TO_LIKE, { near: btn });
   const known = (S.stories || []).find(x => x.id === id)?.likes || S.full[id]?.likes;
   const prev = known && Number.isFinite(known.count) && typeof known.mine === "boolean" ? { count: known.count, mine: known.mine }
     : { count: Number(btn.querySelector("b")?.textContent) || 0, mine: btn.getAttribute("aria-pressed") === "true" };
@@ -428,7 +429,7 @@ async function loadAlerts() {
   if (S.current === "home") renderBanners(); else if (S.current === "notices") renderNotices();
 }
 async function loadMe() {
-  try { const d = await getJSON("/api/me"); S.me = d.user; S.providers = d.providers; } catch (e) {}
+  try { const d = await getJSON("/api/me"); S.me = d.user; S.providers = d.providers; S.meKnown = true; } catch (e) {}
   renderMeButton();
   if (S.current === "profile") renderProfile();
   if (S.current === "article") renderComposer();
