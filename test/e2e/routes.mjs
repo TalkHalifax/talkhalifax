@@ -111,10 +111,14 @@ const SEED_API = [
   apiUser("u_e2e_reset", "password", "e2e_reset", "E2E Reset", "member"),
   apiUser("u_e2e_google", "google", "e2e-google-sub", "E2E Google", "member"),
   apiUser("u_e2e_delete", "password", "e2e_delete", "E2E Delete", "member"),
+  // Banned from the start, for the likes checks (u_e2e_ban is banned and unbanned by the ban checks)
+  apiUser("u_e2e_likeban", "password", "e2e_likeban", "E2E Like Ban", "member"),
+  "UPDATE users SET banned = 1 WHERE id = 'u_e2e_likeban';",
   apiSession("s_e2e_mod", "u_e2e_mod", T + 864e5),
   apiSession("s_e2e_member", "u_e2e_member", T + 864e5),
   apiSession("s_e2e_other", "u_e2e_other", T + 864e5),
   apiSession("s_e2e_delete", "u_e2e_delete", T + 864e5),
+  apiSession("s_e2e_likeban", "u_e2e_likeban", T + 864e5),
   apiSession("s_e2e_expired", "u_e2e_member", T - 1000),
   apiStory("e2e-api-archived", "archived", "An API story that has settled", dayBefore),
   apiStory("e2e-api-draft", "draft", "An API draft", now),
@@ -125,6 +129,8 @@ const SEED_API = [
   apiComment("c_e2e_other", "u_e2e_other", "Another seeded comment"),
   apiComment("c_e2e_seeded", "u_e2e_other", "A seeded comment"),
   `INSERT INTO reports (id, kind, target_id, story_id, author_id, text, reporter_id, created_at, resolved) VALUES ('r_e2e_1', 'comment', 'c_e2e_seeded', 'e2e-api-archived', 'u_e2e_other', 'A seeded comment', 'u_e2e_member', ${T}, NULL);`,
+  // One like on the archived API article, by another reader
+  `INSERT INTO story_likes (story_id, user_id, created_at) VALUES ('e2e-api-archived', 'u_e2e_other', ${T});`,
 ].join(" ");
 // This run's marker: a user only this run's data has, so the Worker on the port can be checked as ours. A user, not a
 // story, since some checks count stories exactly.
@@ -987,6 +993,24 @@ try {
     r = await api("POST", "/api/stories/e2e-article");
     ok(r.status === 200, "api: POST /api/stories/:id (today: 200, no method check, JOB-10 may change)", http(r));
 
+    // Likes: reading. e2e-api-archived is an article with one seeded like, by u_e2e_other
+    const LIKED = "e2e-api-archived";
+    const likesIn = (body, id) => (body?.stories || []).find(s => s.id === id)?.likes;
+    r = await api("GET", "/api/stories");
+    const allLikes = (r.body?.stories || []).map(s => s.likes);
+    ok(r.status === 200 && allLikes.length > 0 && allLikes.every(l => Number.isInteger(l?.count) && l.mine === false), "api: signed out, every story in /api/stories has likes, none of them mine", http(r));
+    ok(JSON.stringify(likesIn(r.body, LIKED)) === '{"count":1,"mine":false}', "api: /api/stories counts the seeded like", JSON.stringify(likesIn(r.body, LIKED)));
+    r = await api("GET", "/api/stories", { as: MEMBER });
+    ok(r.status === 200 && JSON.stringify(likesIn(r.body, LIKED)) === '{"count":1,"mine":false}', "api: as a member who hasn't liked it, mine is false", JSON.stringify(likesIn(r.body, LIKED)));
+    r = await api("GET", "/api/stories", { as: "s_e2e_other" });
+    ok(r.status === 200 && JSON.stringify(likesIn(r.body, LIKED)) === '{"count":1,"mine":true}', "api: as the reader who liked it, mine is true", JSON.stringify(likesIn(r.body, LIKED)));
+    r = await api("GET", `/api/stories/${LIKED}`);
+    ok(r.status === 200 && JSON.stringify(r.body?.story?.likes) === '{"count":1,"mine":false}', "api: one story has its likes, signed out", JSON.stringify(r.body?.story?.likes));
+    r = await api("GET", `/api/stories/${LIKED}`, { as: MEMBER });
+    ok(r.status === 200 && JSON.stringify(r.body?.story?.likes) === '{"count":1,"mine":false}', "api: one story as a member who hasn't liked it", JSON.stringify(r.body?.story?.likes));
+    r = await api("GET", `/api/stories/${LIKED}`, { as: "s_e2e_other" });
+    ok(r.status === 200 && JSON.stringify(r.body?.story?.likes) === '{"count":1,"mine":true}', "api: one story as the reader who liked it", JSON.stringify(r.body?.story?.likes));
+
     // Public profiles
     r = await api("GET", "/api/users/u_e2e_member");
     const pu = r.body;
@@ -1026,7 +1050,7 @@ try {
     r = await api("GET", "/api/events");
     ok(r.status === 503, "api: GET /api/events with no events (today: 503)", http(r));
     r = await api("GET", "/api/events/ingest");
-    ok(r.status === 405, "api: GET /api/events/ingest (today: 405, the only 405)", http(r));
+    ok(r.status === 405, "api: GET /api/events/ingest (today: 405, as is a wrong method on /api/stories/:id/like)", http(r));
     r = await api("POST", "/api/events/ingest", { json: {} });
     ok(r.status === 401, "api: /api/events/ingest without its token is 401", http(r));
     r = await api("GET", "/api/push");
@@ -1086,6 +1110,38 @@ try {
     ok(r.status === 200 && r.body?.ok === true, "api: a moderator deletes anyone's comment", http(r));
     r = await api("GET", "/api/comments/c_e2e_other");
     ok(r.status === 404, "api: GET /api/comments/:id (today: 404, not 405, JOB-10 may change)", http(r));
+
+    // Likes: liking and taking it back, on the archived API article (one seeded like by u_e2e_other). No body, so no content type
+    const LIKE = id => `/api/stories/${id}/like`;
+    const likesAre = (want) => JSON.stringify(r.body) === JSON.stringify({ likes: want });
+    r = await api("GET", LIKE(LIKED), { as: MEMBER });
+    ok(r.status === 405 && r.body?.error === "Method not allowed", "api: GET on /api/stories/:id/like is 405", http(r));
+    r = await api("PUT", LIKE(LIKED), { as: MEMBER, origin: null });
+    ok(r.status === 400 && r.body?.error === "Bad request", "api: a like without an origin is refused", http(r));
+    r = await api("PUT", LIKE(LIKED));
+    ok(r.status === 401 && r.body?.error === "Sign in to like stories.", "api: a like signed out is 401", http(r));
+    r = await api("PUT", LIKE(LIKED), { as: "s_e2e_likeban" });
+    ok(r.status === 403 && r.body?.error === "Your account can't like stories right now.", "api: a banned account can't like", http(r));
+    r = await api("PUT", LIKE("e2e-nope"), { as: MEMBER });
+    ok(r.status === 404 && r.body?.error === "Story not found.", "api: a like on an unknown story is 404", http(r));
+    r = await api("PUT", LIKE("e2e-api-draft"), { as: MEMBER });
+    ok(r.status === 404 && r.body?.error === "Story not found.", "api: a like on a draft is 404", http(r));
+    r = await api("PUT", LIKE("e2e-notice"), { as: MEMBER });
+    ok(r.status === 404 && r.body?.error === "Story not found.", "api: a notice can't be liked (404), only articles", http(r));
+    r = await api("PUT", LIKE(LIKED), { as: MEMBER });
+    ok(r.status === 200 && likesAre({ count: 2, mine: true }), "api: a member likes an article, and gets the new count", `${http(r)} ${JSON.stringify(r.body)}`);
+    r = await api("PUT", LIKE(LIKED), { as: MEMBER });
+    ok(r.status === 200 && likesAre({ count: 2, mine: true }), "api: liking it again changes nothing", `${http(r)} ${JSON.stringify(r.body)}`);
+    r = await api("GET", "/api/stories", { as: MEMBER });
+    ok(r.status === 200 && JSON.stringify(likesIn(r.body, LIKED)) === '{"count":2,"mine":true}', "api: and /api/stories shows the like as the member's", JSON.stringify(likesIn(r.body, LIKED)));
+    r = await api("DELETE", LIKE(LIKED), { as: MEMBER });
+    ok(r.status === 200 && likesAre({ count: 1, mine: false }), "api: a member takes the like back", `${http(r)} ${JSON.stringify(r.body)}`);
+    r = await api("DELETE", LIKE(LIKED), { as: MEMBER });
+    ok(r.status === 200 && likesAre({ count: 1, mine: false }), "api: taking it back again changes nothing", `${http(r)} ${JSON.stringify(r.body)}`);
+    r = await api("DELETE", LIKE(LIKED), { as: MEMBER, origin: null });
+    ok(r.status === 400 && r.body?.error === "Bad request", "api: taking a like back without an origin is refused", http(r));
+    r = await api("DELETE", LIKE(LIKED));
+    ok(r.status === 401 && r.body?.error === "Sign in to like stories.", "api: DELETE /api/stories/:id/like signed out, with no content-type, passes the origin check and is 401", http(r));
 
     // Reports: filing
     r = await api("POST", "/api/reports", { as: MEMBER, json: { kind: "message", id: "m_e2e_other" }, origin: null });
