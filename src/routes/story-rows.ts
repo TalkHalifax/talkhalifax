@@ -22,12 +22,20 @@ export const storyOut = (r: StoryRow, full = false) => ({
   ...(full ? { facts: JSON.parse(r.facts), body: JSON.parse(r.body), means: JSON.parse(r.means), actions: JSON.parse(r.actions) } : {}),
 });
 
-export const STORY_SELECT = `
+const STORY_COLUMNS = `
   SELECT s.*, rs.message_count, rs.here_now, rs.last_message_at, rs.last_author_id, u.name AS last_author_name,
          au.name AS author_name, au.bio AS author_bio,
          (SELECT COUNT(*) FROM comments c WHERE c.story_id = s.id AND c.deleted = 0) AS comment_count,
-         (SELECT MAX(created_at) FROM comments c WHERE c.story_id = s.id AND c.deleted = 0) AS last_comment_at
+         (SELECT MAX(created_at) FROM comments c WHERE c.story_id = s.id AND c.deleted = 0) AS last_comment_at`;
+
+const STORY_FROM = `
     FROM stories s
     LEFT JOIN room_stats rs ON rs.story_id = s.id
     LEFT JOIN users u ON u.id = rs.last_author_id
     LEFT JOIN users au ON au.id = s.author_id`;
+
+export const STORY_SELECT = `${STORY_COLUMNS}${STORY_FROM}`;
+
+/** STORY_SELECT with more columns after the shared ones, e.g. the likes columns only the feed and story page carry. */
+export const storySelectWith = (columns: string) => `${STORY_COLUMNS},
+         ${columns}${STORY_FROM}`;
