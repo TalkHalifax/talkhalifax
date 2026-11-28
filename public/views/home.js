@@ -1,7 +1,9 @@
 import { $, esc, fmt, hm as fmtHm, shortDate as fmtShortDate, fullDate, S, tms, loadingMsg, reducedMotion } from "../app.js";
+import * as app from "../app.js"; // a namespace import, so a missing likeButton is undefined, never a load error
 import { noticeType, noticeSeverity } from "./notices.js";
 
 const VIEWER_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4.2" fill="currentColor"/><path d="M3.8 21c.9-4.2 4.2-6.6 8.2-6.6s7.3 2.4 8.2 6.6z" fill="currentColor"/></svg>';
+const BUBBLE_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5h16v10.5H9.5L5 20v-4H4z"/></svg>';
 
 // ---------- Home ----------
 const WEEK = 7 * 864e5;
@@ -73,6 +75,9 @@ const outRow = (url, inner, label = "") => isWeb(url)
   : `<div class="feed-row">${inner}</div>`;
 /** A number from the API, or NaN when it's missing (Number(null) would be 0). */
 const num = v => (v === null || v === undefined || v === "" ? NaN : Number(v));
+/** A count from the API as a whole number, 0 when it's missing, negative or not a number. */
+const count = v => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0; };
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /** Environment Canada's current conditions, or "" when there's no reading or it's too old to trust (as in the header). */
 function railWeather() {
@@ -283,16 +288,28 @@ function renderHome() {
       ${note}
       <span class="ft"><span class="ft-start"><time class="stamp${recentUpdate ? " upd" : ""}"${dt(stampAt(x))}>${esc(stamp(x))}</time> ${messages(r)}</span>${viewers}</span></button>`;
   }).join("");
-  const rows = feed.map(x => `<button type="button" class="feed-row" data-article="${esc(x.id)}"><span class="pill">Story</span><span class="tt">${esc(x.headline)}</span><time class="stamp"${dt(stampAt(x))}>${esc(stamp(x))}</time></button>`).join("");
+  // A Latest card: the story opens from .lc-open only, so the heart beside it never opens the story.
+  // Site's app.likeButton builds the heart (and escapes the id); until app.js exports it, cards show no heart.
+  const rows = feed.map(x => {
+    const cmts = count(x.comments?.count);
+    return `<div class="latest-card"><button type="button" class="lc-open" data-article="${esc(x.id)}"><span class="tt">${esc(x.headline)}</span></button><time class="lc-stamp"${dt(stampAt(x))}>${esc(stamp(x))}</time><span class="lc-counts">${app.likeButton ? app.likeButton(x) : ""}<span class="cmts" role="img" aria-label="${esc(plural(cmts, "comment", "comments"))}">${BUBBLE_SVG}<b>${esc(cmts)}</b></span></span></div>`;
+  }).join("");
 
   if (pins.length || !feed.length) {
     pinsSec.hidden = false; pinsCount.textContent = pins.length ? String(pins.length) : ""; setCards(pinsBox, pinCards || EMPTY_ALL);
   } else {
     pinsSec.hidden = true; pinsCount.textContent = ""; setCards(pinsBox, "");
   }
+  // The 20 s poll rebuilds #feed: a heart that had focus keeps it, found again by its story id
+  const had = document.activeElement;
+  const keepLike = had && had !== feedBox && feedBox.contains(had) && had.matches("[data-like]") ? had.dataset.like : null;
   if (!feed.length) feedSec.hidden = true;
   setCards(feedBox, rows);
   feedSec.hidden = !feed.length;
+  if (keepLike !== null) {
+    const btn = [...feedBox.querySelectorAll("[data-like]")].find(b => b.dataset.like === keepLike);
+    if (btn && document.activeElement !== btn) btn.focus();
+  }
 }
 
 // Switch the viewer counts between "here now" and "last seen" as the connection comes and goes
