@@ -136,6 +136,49 @@ header .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-cont
 .rail-body .more { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; margin-top: 4px; }
 .rail-body .more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
 .stamp { font-family: var(--f-mono); font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--ink-muted); white-space: nowrap; }
+/* Latest cards (#feed): one fixed height, so a 1- or 2-line headline gives the same card and the same tap target.
+   12 + 44 (two 22px headline lines) + 12 + the 1px line = 69px; the right column is the stamp (20), 4, the counts (20).
+   .lc-open's ::after stretches over the card, so the card is one target; the heart sits above it on its own layer. */
+.latest-card { position: relative; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 20px 20px; grid-template-areas: "title stamp" "title counts"; gap: 4px 16px; align-content: start; height: 69px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.lc-open { all: unset; grid-area: title; align-self: start; min-width: 0; cursor: pointer; }
+.lc-open::after { content: ""; position: absolute; inset: 0; }
+.latest-card .tt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; height: calc(2 * 1.375em); font-family: var(--f-display); font-weight: 600; font-size: 16px; line-height: 1.375; text-wrap: balance; overflow-wrap: anywhere; }
+.lc-open:hover .tt { text-decoration: underline; text-underline-offset: 3px; }
+/* all: unset beats the global focus rule, so the card's ring is drawn on the overlay, round the whole card */
+.lc-open:focus-visible { outline: none; }
+.lc-open:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
+.lc-stamp { grid-area: stamp; justify-self: end; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--f-body); font-size: 13px; font-weight: 600; line-height: 20px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lc-counts { grid-area: counts; justify-self: end; display: inline-flex; align-items: center; column-gap: 16px; height: 20px; }
+/* The like heart, on Latest cards and the story page: 20px to see, 44px to tap (the padding and negative margin cancel) */
+.like { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 12px 8px; margin: -12px -8px; line-height: 20px; color: var(--ink-muted); }
+.like svg, .cmts svg { flex: none; display: block; }
+.like b, .cmts b { font-family: var(--f-body); font-size: 12.5px; font-weight: 600; line-height: 20px; font-variant-numeric: tabular-nums; }
+.like[aria-pressed="true"] { color: var(--accent); }
+.like[aria-pressed="true"] svg, .like[aria-pressed="true"] svg * { fill: currentColor; }
+.like:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
+.latest-card .like { position: relative; z-index: 1; }
+.cmts { display: inline-flex; align-items: center; gap: 5px; line-height: 20px; color: var(--ink-muted); }
+/* Story page: the byline with the heart beside it */
+.by-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 0 0 20px; }
+.by-row .byline { margin: 0; min-width: 0; }
+.by-row .like { flex: none; }
+/* Phone: the headline above, the stamp and counts in one row below. 12 + 44 + 6 + 20 + 12 + 1 = 95px */
+@media (max-width: 560px) {
+  .latest-card { grid-template-rows: 44px 20px; grid-template-areas: "title title" "stamp counts"; gap: 6px 12px; height: 95px; }
+  .latest-card .lc-stamp { justify-self: start; }
+  .by-row { margin-bottom: 18px; }
+}
+/* Page note: one short message for an action (the like heart), near the bottom of the screen and never over what was
+   tapped; it moves to the top (.top) when it would be. Above the chat's bar on narrow story pages. */
+.page-note { position: fixed; z-index: 11; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: min(480px, calc(100vw - 32px)); padding: 10px 16px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--surface-solid); box-shadow: var(--shadow-glass); color: var(--ink); font-size: 13.5px; line-height: 1.45; text-align: center; }
+.page-note:empty { display: none; }
+.page-note.top { top: calc(env(safe-area-inset-top, 0px) + var(--hdr, 64px) + 12px); bottom: auto; }
+.page-note.err { color: var(--signal-warn); }
+@media (max-width: 960px) { body.wide-view .page-note:not(.top) { bottom: calc(78px + env(safe-area-inset-bottom, 0px)); } }
+@media (prefers-reduced-motion: no-preference) {
+  .page-note { animation: note-in .18s ease-out; }
+  @keyframes note-in { from { opacity: 0; } }
+}
 .forum-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; }
 .forum-top h1 { font-family: var(--f-display); font-weight: 700; font-size: 32px; line-height: 1.08; letter-spacing: -.025em; margin: 0; }
 .sorts { display: flex; gap: 16px; }

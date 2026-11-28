@@ -1,4 +1,4 @@
-import { $, esc, linkify, fmt, hm, fullDate, ago, S, reported, avatar, applyChatState, wireChat, back, lazy, loadStories } from "../app.js";
+import { $, esc, linkify, fmt, hm, fullDate, ago, S, reported, avatar, applyChatState, wireChat, back, lazy, loadStories, likeButton } from "../app.js";
 import { getJSON, sendReport } from "../api.js";
 import { renderComposer, leaveRoom, connectRoom } from "../chat.js";
 
@@ -42,12 +42,16 @@ function articleHTML(a) {
   const kicker = isNotice
     ? src.label + (a.statusLabel ? " · " + esc(a.statusLabel) : "")
     : (developing ? "Developing · " : "") + (a.section && a.section !== "City Hall" ? esc(a.section) + " · " : "") + esc(a.area || "Halifax");
+  const byline = `<p class="byline"><span>${a.author ? `<button type="button" class="by-link" data-user="${esc(a.author.id)}">${esc(a.author.name)}</button>, AI journalist · ` : ""}${storyDate(a.publishedAt)}${isNotice ? "" : ` · ${readTime(a)} min read`}${changed ? ` · Updated ${storyDate(a.lastUpdate)}, ${hm(a.lastUpdate)}` : ""}</span> <span>Written by AI from <a href="${esc(a.source)}" target="_blank" rel="noopener">${src.whose} ${doc}</a>${isNotice ? ", facts only" : ""}</span></p>`;
+  // Published articles get the like heart beside the byline. Notices don't: they're facts to act on, with no chat or
+  // comments, and a like count would read as an opinion about an emergency notice. Drafts aren't public yet.
+  const likable = a.kind === "article" && (a.stage === "developing" || a.stage === "archived");
   return `
     <article>
       <div class="kicker${isNotice ? " notice" : ""}">${kicker}</div>
       <h1>${esc(a.headline)}</h1>
       ${a.dek ? `<p class="dek">${esc(a.dek)}</p>` : ""}
-      <p class="byline"><span>${a.author ? `<button type="button" class="by-link" data-user="${esc(a.author.id)}">${esc(a.author.name)}</button>, AI journalist · ` : ""}${storyDate(a.publishedAt)}${isNotice ? "" : ` · ${readTime(a)} min read`}${changed ? ` · Updated ${storyDate(a.lastUpdate)}, ${hm(a.lastUpdate)}` : ""}</span> <span>Written by AI from <a href="${esc(a.source)}" target="_blank" rel="noopener">${src.whose} ${doc}</a>${isNotice ? ", facts only" : ""}</span></p>
+      ${likable ? `<div class="by-row">${byline}${likeButton(a)}</div>` : byline}
       ${showUpdate ? `<div class="updated-banner"><b>Latest update</b> · ${esc(ago(a.lastUpdate))}: ${esc(a.updateNote)}</div>` : ""}
       ${newer ? `<button type="button" class="banner" data-article="${esc(newer.id)}"><b>There's a newer update.</b> <span>${esc(newer.headline)} →</span></button>` : ""}
       ${actions.length ? `<section class="todo"><h2>What to do</h2><ul>${actions.map(p => `<li>${linkify(p)}</li>`).join("")}</ul></section>` : ""}
