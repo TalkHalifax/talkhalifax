@@ -206,6 +206,7 @@ try {
     if (exited) throw new StartupError(`The local Worker exited before it was ready (code ${exited.code}, signal ${exited.signal}), port ${PORT}`);
     if (await fetch(B + "/api/stories").then(r => r.ok, () => false)) break;
     if (i > 60) throw new StartupError(`The local Worker didn't start on port ${PORT}.`);
+    // A 1 s gap between readiness polls, not a wait for data: the loop above re-asks until the Worker answers
     await wait(1000);
   }
   // Something answered: make sure it's this run's Worker, on this run's data, before any check runs
@@ -293,6 +294,8 @@ try {
       p.on("pageerror", e => errors.push(`${label} #${hash}: ${e.message}`));
       await p.setViewport({ width, height, isMobile: width < 500, hasTouch: width < 500 });
       await p.goto(`${B}/#${hash}`, { waitUntil: "load" });
+      // A settle pause, not a wait for data: it keeps pages that close quickly open long enough for errors thrown after
+      // load to reach the "no script errors" check. Every caller that reads fetched data waits for it itself.
       await wait(500);
       return p;
     };
@@ -327,7 +330,8 @@ try {
       if (card) {
         await card.evaluate(c => c.scrollIntoView({ block: "center" }));
         await card.click();
-        await wait(600);
+        // Wait for the article itself: the address, the shown view, its heading and, where it has one, its chat
+        await p.waitForFunction((id, t, chat) => location.hash === `#article-${id}` && document.getElementById("article")?.hidden === false && document.querySelector("#article h1")?.innerText === t && (!chat || !!document.querySelector(".chat")), { timeout: 10000 }, s.id, s.headline, !!s.chat).catch(() => {});
         ok(await heading(p, s.headline) === s.headline && await view(p) === "article", `${label}: clicking the ${s.id} card opens it`, await view(p));
         ok(await p.evaluate(id => location.hash === `#article-${id}`, s.id), `${label}: the address follows`);
         if (s.chat) ok(await p.$(".chat") !== null, `${label}: ${s.id} shows its live chat`);
@@ -344,7 +348,7 @@ try {
       ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${label}: the header fits`);
       if (width < 761) {
         await p.click("#meBtn");
-        await wait(500);
+        await p.waitForFunction(() => (document.querySelector("#navDrawer .wx")?.innerText || "").includes("15°C"), { timeout: 10000 }).catch(() => {});
         const line = await p.evaluate(() => document.querySelector("#navDrawer .wx")?.innerText || "");
         ok(line.includes("15°C"), `${label}: the menu shows the weather`, line);
       } else {
@@ -517,10 +521,10 @@ try {
     // Moving between pages without reloading
     const p = await open("home");
     await p.evaluate(() => { location.hash = "#article-e2e-notice"; });
-    await wait(500);
+    await p.waitForFunction(() => location.hash === "#article-e2e-notice" && document.querySelector("#article h1")?.innerText === "A notice about a road", { timeout: 10000 }).catch(() => {});
     ok(await heading(p, "A notice about a road") === "A notice about a road", `${label}: changing the address opens a story in place`);
     await p.evaluate(() => { location.hash = "#articles"; });
-    await wait(500);
+    await p.waitForFunction(() => [...document.querySelectorAll("main > section.view")].filter(s => !s.hidden).map(s => s.id).join(",") === "articles", { timeout: 10000 }).catch(() => {});
     ok(await view(p) === "articles", `${label}: and goes back to a list`);
     await p.close();
 
@@ -678,7 +682,7 @@ try {
         if (row) {
           await row.evaluate(r => r.scrollIntoView({ block: "center" }));
           await row.click();
-          await wait(600);
+          await f.waitForFunction(() => location.hash === "#article-e2e-article" && document.querySelector("#article h1")?.innerText === "A story that has settled", { timeout: 10000 }).catch(() => {});
         }
         const hash = await f.evaluate(() => location.hash);
         ok(hash === "#article-e2e-article" && await heading(f, "A story that has settled") === "A story that has settled" && await view(f) === "article", `${label}: clicking a Latest card opens its story`, `${hash} ${await view(f)}`);
@@ -796,6 +800,7 @@ try {
       p.on("request", r => { try { if (/\/like$/.test(new URL(r.url()).pathname)) likeCalls.push(`${r.method()} ${r.url()}`); } catch { /* not a URL */ } });
       const why = known || await tryClick(p, '#feed .like[data-like="e2e-article"]');
       if (!why) await p.waitForFunction(() => (document.querySelector("body > .page-note")?.textContent.trim() ?? "") !== "", { timeout: 5000 }).catch(() => {});
+      // A deliberate pause, not a wait for data: it gives a like request time to go out, so none being seen proves none was sent
       await wait(300);
       const note = await p.evaluate(() => {
         const n = document.querySelector("body > .page-note");
@@ -1092,6 +1097,8 @@ try {
       p.on("pageerror", e => errors.push(`${width} #${hash}: ${e.message}`));
       await p.setViewport({ width, height: 900 });
       await p.goto(`${B}/#${hash}`, { waitUntil: "load" });
+      // A settle pause, not a wait for data, as in open(): pages that close quickly stay open long enough for errors thrown
+      // after load to reach the "no script errors" check. Every caller that reads fetched data waits for it itself.
       await wait(500);
       return p;
     };
