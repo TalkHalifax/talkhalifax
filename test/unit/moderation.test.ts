@@ -9,6 +9,10 @@ const limit = (k: string, n: number, w: number) => allow(env, k, n, w);
 const comment = (u: Awaited<ReturnType<typeof makeUser>>, text = "A fair point", story = "s") =>
   addComment(new Request("https://site/x", { method: "POST", body: JSON.stringify({ text }) }), env, story, u, limit);
 const archived = () => makeStory("s", {}, { stage: "archived" });
+const like = (story: string, user: string) =>
+  env.DB.prepare("INSERT INTO story_likes (story_id, user_id, created_at) VALUES (?, ?, ?)").bind(story, user, Date.now()).run();
+const likes = async () =>
+  (await env.DB.prepare("SELECT story_id, user_id FROM story_likes ORDER BY story_id, user_id").all<{ story_id: string; user_id: string }>()).results;
 
 describe("bans", () => {
   it("stop someone commenting, and unbanning lets them back", async () => {
@@ -37,6 +41,31 @@ describe("bans", () => {
     const left = await env.DB.prepare("SELECT user_id, deleted FROM comments ORDER BY user_id").all<{ user_id: string; deleted: number }>();
     expect(left.results).toEqual([{ user_id: "a", deleted: 1 }, { user_id: "b", deleted: 0 }]);
   });
+  it("with purge remove all their likes and leave other readers' likes", async () => {
+    await archived();
+    await makeStory("t");
+    await makeUser("a");
+    await makeUser("b");
+    await like("s", "a");
+    await like("t", "a");
+    await like("s", "b");
+    expect((await setBanned(env, "a", true, true)).status).toBe(200);
+    expect(await likes()).toEqual([{ story_id: "s", user_id: "b" }]);
+  });
+  it("without purge leave their likes, and so does unbanning", async () => {
+    await archived();
+    await makeStory("t");
+    await makeUser("a");
+    await makeUser("b");
+    await like("s", "a");
+    await like("t", "a");
+    await like("s", "b");
+    const before = await likes();
+    expect((await setBanned(env, "a", true, false)).status).toBe(200);
+    expect(await likes()).toEqual(before);
+    expect((await setBanned(env, "a", false, false)).status).toBe(200);
+    expect(await likes()).toEqual(before);
+  });
 });
 
 describe("comments", () => {
@@ -64,6 +93,18 @@ describe("deleting an account", () => {
     expect((await deleteAccount(env, u)).status).toBe(200);
     expect(await env.DB.prepare("SELECT text, deleted FROM comments").first()).toEqual({ text: "", deleted: 1 });
     expect(await env.DB.prepare("SELECT name, provider, role FROM users WHERE id = 'u1'").first()).toEqual({ name: "Deleted account", provider: "deleted", role: "member" });
+  });
+  it("removes all their likes and leaves other readers' likes", async () => {
+    await archived();
+    await makeStory("t");
+    const u = await makeUser("u1");
+    await makeUser("u2");
+    await like("s", "u1");
+    await like("t", "u1");
+    await like("s", "u2");
+    expect((await deleteAccount(env, u)).status).toBe(200);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM story_likes WHERE user_id = 'u1'").first<{ n: number }>())!.n).toBe(0);
+    expect(await likes()).toEqual([{ story_id: "s", user_id: "u2" }]);
   });
   it("isn't open to the journalist", async () => {
     const j = await makeUser("j", { provider: "newsroom", provider_sub: "journalist" });
