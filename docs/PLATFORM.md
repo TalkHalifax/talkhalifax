@@ -101,7 +101,9 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
 - **Weather**: icon and "Feels like" in the header on desktop (the temperature alone on narrow screens) and at the bottom of the phone menu, linking to Environment Canada. Hidden if the reading is over 3 hours old.
 - **Home**: a front page plus a feed.
   - **Developing:** every developing story as a pinned card with its live people count, the most recently updated first.
-  - **Latest:** up to 24 settled articles as a list, the most recently updated first.
+  - **Latest:** up to 24 settled articles, the most recently updated first, as cards of equal height: the headline
+    (2 lines at most) on the left, and on the right the published or updated time, with the like and comment counts
+    under it. The whole card opens the story. The heart likes it without opening it.
   - **Right now**, a side column at 1024px and up:
     - the weather, left out when the reading is over 3 hours old;
     - weather watches and statements;
@@ -123,7 +125,14 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
 - **Installable and offline**: Add to Home Screen on phones, install on desktop. The footer's Install the app opens the
   browser's own prompt, or on iPhone and Android a card with the steps. Without a connection the app opens,
   shows an offline bar, and stories you've opened and the events list stay readable; chat waits for the connection.
-- **Story**: the article or notice, its facts, version notes, the docked live chat (or comments once archived).
+- **Story**: the article or notice, its facts, version notes, the docked live chat (or comments once archived). Articles
+  have a heart beside the byline. Notices don't.
+- **Likes** (#130): signed-in readers like an article from its Latest card or its page, once per account, and can take
+  it back. Counts are public. Who liked what is never shown. Signed out, a tap shows "Sign in or create an account to
+  like stories." in the page note. `GET /api/stories` and `GET /api/stories/:id` give every story `likes: {count,
+  mine}`. `PUT` and `DELETE /api/stories/:id/like` like and unlike (origin checked, signed in, not banned, 120 an hour,
+  only articles in Developing or Articles). Offline copies in the service worker store `mine` as false. Deleting an
+  account, or a ban with purge, deletes that reader's likes. A plain ban keeps them, as with comments.
 - **Chat**: live messages, typing, presence, report (⚑), screening with the text handed back if turned away.
 - **Profiles**: your own (messages, password change, delete account, moderator reports) and public ones (the journalist's
   byline links to hers).
@@ -136,7 +145,8 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
 Backing up and restoring this data: [RECOVERY.md](RECOVERY.md). D1 Time Travel covers every table below, the whole database at once; chat rooms' Durable Object storage isn't covered.
 
 `users`, `sessions`, `auth_throttle` (rate limits, cleared after a day), `stories`, `story_versions`, `room_stats`,
-`message_index` (a copy of every chat message), `comments`, `feeds` (cached weather, weather warnings and library events, plus the cron's failure counts and when the alert clean-up last ran, `push-sweep`), `leads`,
+`message_index` (a copy of every chat message), `comments`, `story_likes` (one row per reader per liked story; accounts
+are never hard-deleted, so `src/moderation.ts` removes likes itself rather than relying on the foreign-key cascade), `feeds` (cached weather, weather warnings and library events, plus the cron's failure counts and when the alert clean-up last ran, `push-sweep`), `leads`,
 `pending_updates`, `reports`, `password_resets`, `push_subs` (one row per browser with alerts on: its push address,
 keys, kinds and quiet hours; not tied to an account), `story_traffic` (each story's impressions and clicks per hour, kept 400 days), `online_samples` (pages open, every 5 minutes, kept 90 days). `stories.push_sent_at` and `push_count` record a sent alert. Live chat history itself lives in each room's Durable Object storage.
 

@@ -2,13 +2,43 @@
 // for urgent notices arrive here. Everything is network-first, so a deploy shows up on the next load; the caches are
 // only a fallback for when there's no connection.
 const BUILD = "dev"; // stamped at deploy as v<PR number>; see docs/DESIGN-SYSTEM.md
-const VERSION = `th-v8-${BUILD}`;
+const VERSION = `th-v9-${BUILD}`;
 // DATA is fixed on purpose and must never follow VERSION: saved stories survive every deploy stamp and version bump
 const SHELL = `${VERSION}-shell`, DATA = "th-v7-data", FONTS = "th-fonts";
 const SHELL_FILES = ["/", "/app.js", "/events.js", "/alerts.js", "/transit.js", "/stats.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/favicon-32.png", "/styles.css", "/api.js", "/chat.js", "/views/home.js", "/views/articles.js", "/views/notices.js", "/views/article.js", "/views/moderation.js", "/views/user.js", "/views/reset.js", "/views/profile.js"];
 // Data worth keeping for offline reading; everything else under /api, /auth, /rooms and /mcp always goes to the network
 const KEEP = /^\/api\/(stories(\/[^/]+)?|weather|alerts|events|transit\/alerts)$/;
 const MAX_STORIES = 60;
+// The story list and single stories: their saved copies never say whether this reader liked them
+const STORIES = /^\/api\/stories(\/[^/]+)?$/;
+
+/** A stories answer ({ stories: [...] } or { story: {...} }) with every likes.mine set to false; nothing else changes. */
+function scrubLikes(body) {
+  const scrub = s => { if (s && typeof s === "object" && s.likes && typeof s.likes === "object") s.likes = { ...s.likes, mine: false }; };
+  if (body && typeof body === "object") {
+    if (Array.isArray(body.stories)) body.stories.forEach(scrub);
+    if (body.story) scrub(body.story);
+  }
+  return body;
+}
+/** Saves a stories answer with likes.mine scrubbed; one that isn't JSON isn't saved. The body is re-encoded, so its old
+ *  length and encoding headers no longer apply. */
+async function putScrubbed(cache, key, res) {
+  let d;
+  try { d = await res.clone().json(); } catch (err) { return; }
+  const headers = new Headers(res.headers);
+  headers.delete("content-length"); headers.delete("content-encoding");
+  await cache.put(key, new Response(JSON.stringify(scrubLikes(d)), { status: res.status, statusText: res.statusText, headers }));
+}
+/** Stories saved before likes were scrubbed: rewrite each one (at most MAX_STORIES + the list). */
+async function scrubSavedStories() {
+  const cache = await caches.open(DATA);
+  for (const r of await cache.keys()) {
+    if (!STORIES.test(new URL(r.url).pathname)) continue;
+    const hit = await cache.match(r);
+    if (hit) await putScrubbed(cache, r, hit);
+  }
+}
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
@@ -17,15 +47,17 @@ self.addEventListener("install", e => {
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys()
     .then(keys => Promise.all(keys.filter(k => k !== SHELL && k !== DATA && k !== FONTS).map(k => caches.delete(k))))
+    .then(() => scrubSavedStories().catch(() => {}))
     .then(() => self.clients.claim()));
 });
 
-/** Try the network; keep a copy of what worked; fall back to the copy when offline. */
-async function networkFirst(req, cacheName, key = req) {
+/** Try the network; keep a copy of what worked; fall back to the copy when offline. scrub: a stories answer, saved
+ *  with likes.mine false (the page still gets the answer as it came). */
+async function networkFirst(req, cacheName, key = req, scrub = false) {
   const cache = await caches.open(cacheName);
   try {
     const res = await fetch(req);
-    if (res.ok) await cache.put(key, res.clone());
+    if (res.ok) await (scrub ? putScrubbed(cache, key, res) : cache.put(key, res.clone()));
     return res;
   } catch (err) {
     const hit = await cache.match(key);
@@ -59,7 +91,7 @@ self.addEventListener("fetch", e => {
     return;
   }
   if (KEEP.test(url.pathname)) {
-    e.respondWith(networkFirst(req, DATA, url.pathname).then(res => { e.waitUntil(trimStories()); return res; }));
+    e.respondWith(networkFirst(req, DATA, url.pathname, STORIES.test(url.pathname)).then(res => { e.waitUntil(trimStories()); return res; }));
     return;
   }
   if (/^\/(api|auth|rooms|mcp|telegram)\//.test(url.pathname) || url.pathname === "/mcp") return;

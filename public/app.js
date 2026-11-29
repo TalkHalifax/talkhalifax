@@ -1,6 +1,6 @@
 // TalkHalifax client: Home (glass cards), article rooms with a docked live chat, and a profile page.
 // Data comes from the Worker's /api, chat from /rooms/<story>/ws (one ArticleRoom Durable Object per story).
-import { getJSON } from "./api.js";
+import { getJSON, setLike } from "./api.js";
 import { room, renderComposer, leaveRoom, connectRoom, showChatError } from "./chat.js";
 import { renderBanners, renderHome } from "./views/home.js";
 import { renderArticles } from "./views/articles.js";
@@ -35,7 +35,7 @@ function ago(t) {
 
 // ---------- State ----------
 const S = {
-  me: null, providers: {}, stories: null, full: {}, weather: null, alerts: null, offline: false,
+  me: null, meKnown: false, providers: {}, stories: null, full: {}, weather: null, alerts: null, offline: false,
   sort: "active", current: "home", article: null, user: null, userFrom: null, users: {},
 };
 const reported = new Set(); // messages and comments this person has reported
@@ -48,6 +48,81 @@ function avatar(p, cls = "av") {
   if (p && p.avatar) return `<span class="${cls}"><img alt="" src="${esc(p.avatar)}" referrerpolicy="no-referrer"></span>`;
   const name = (p && p.name) || "?";
   return `<span class="${cls}" style="background:${p ? hue(p.id) : "var(--ink-faint)"}" aria-hidden="true">${esc(name.trim()[0] || "?").toUpperCase()}</span>`;
+}
+
+// ---------- Page note: one short message for an action, never over the control that was tapped ----------
+const note = document.createElement("div");
+note.className = "page-note";
+note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
+document.body.appendChild(note);
+let noteTimer = 0;
+/** Shows html in the page note for 6 s (or until the next call). Focus stays where it is. */
+function showNote(html, { error = false, near = null } = {}) {
+  clearTimeout(noteTimer);
+  note.setAttribute("role", error ? "alert" : "status");
+  note.setAttribute("aria-live", error ? "assertive" : "polite");
+  note.classList.toggle("err", error);
+  note.classList.remove("top");
+  note.innerHTML = html || "";
+  if (!html) return;
+  // Near the bottom of the screen, unless that would cover what was tapped: then at the top
+  if (near && near.isConnected) {
+    const a = near.getBoundingClientRect(), b = note.getBoundingClientRect();
+    if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) note.classList.add("top");
+  }
+  noteTimer = setTimeout(() => { note.innerHTML = ""; }, 6000);
+}
+
+// ---------- Likes: the heart on Latest cards and the story page ----------
+const HEART_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19.5 4.6 12.1a4.6 4.6 0 0 1 6.5-6.5l.9.9.9-.9a4.6 4.6 0 0 1 6.5 6.5z"/></svg>';
+/** The heart's label: "Like this story. 3 likes", or "Unlike this story. 1 like" once liked. */
+const likeLabel = (count, mine) => `${mine ? "Unlike" : "Like"} this story. ${count} ${count === 1 ? "like" : "likes"}`;
+/** The heart button for a story, from its likes ({ count, mine }; 0 and not liked when missing). */
+function likeButton(story) {
+  const count = story?.likes?.count ?? 0, mine = story?.likes?.mine === true;
+  return `<button type="button" class="like" data-like="${esc(story?.id)}" aria-pressed="${mine}" aria-label="${esc(likeLabel(count, mine))}">${HEART_SVG}<b>${esc(count)}</b></button>`;
+}
+const liking = new Set(); // story ids with a like or unlike still out, so a tap can't fire twice
+const SIGN_IN_TO_LIKE = '<a href="#profile">Sign in or create an account</a> to like stories.';
+const likeButtons = id => [...document.querySelectorAll("[data-like]")].filter(b => b.dataset.like === id);
+/** Every heart for this story on the page shows likes; busy while the request is out. */
+function paintLikes(id, likes, busy) {
+  for (const b of likeButtons(id)) {
+    b.setAttribute("aria-pressed", String(likes.mine));
+    b.setAttribute("aria-label", likeLabel(likes.count, likes.mine));
+    const n = b.querySelector("b");
+    if (n) n.textContent = likes.count;
+    if (busy) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
+  }
+}
+function storeLikes(id, likes) {
+  const s = (S.stories || []).find(x => x.id === id);
+  if (s) s.likes = { count: likes.count, mine: likes.mine };
+  if (S.full[id]) S.full[id].likes = { count: likes.count, mine: likes.mine };
+}
+async function toggleLike(btn) {
+  const id = btn.dataset.like;
+  if (!id || liking.has(id)) return;
+  // Only when /api/me has answered "signed out"; before it answers (or if it failed) the request goes, and a 401 shows the note
+  if (!S.me && S.meKnown) return showNote(SIGN_IN_TO_LIKE, { near: btn });
+  const known = (S.stories || []).find(x => x.id === id)?.likes || S.full[id]?.likes;
+  const prev = known && Number.isFinite(known.count) && typeof known.mine === "boolean" ? { count: known.count, mine: known.mine }
+    : { count: Number(btn.querySelector("b")?.textContent) || 0, mine: btn.getAttribute("aria-pressed") === "true" };
+  const next = { count: Math.max(0, prev.count + (prev.mine ? -1 : 1)), mine: !prev.mine };
+  liking.add(id);
+  storeLikes(id, next); paintLikes(id, next, true);
+  // The tapped button may have been redrawn meanwhile (the feed refreshes); place the note by the one on the page
+  const near = () => btn.isConnected ? btn : likeButtons(id)[0] || null;
+  try {
+    const r = await setLike(id, next.mine);
+    if (r.likes) { storeLikes(id, r.likes); paintLikes(id, r.likes, false); return; }
+    storeLikes(id, prev); paintLikes(id, prev, false);
+    if (r.status === 401) showNote(SIGN_IN_TO_LIKE, { near: near() });
+    else showNote(esc(r.error), { error: true, near: near() });
+  } finally {
+    liking.delete(id);
+    for (const b of likeButtons(id)) b.removeAttribute("aria-busy");
+  }
 }
 
 const tms = x => (x ? new Date(x).getTime() : 0);
@@ -253,6 +328,9 @@ function openAlerts() {
 const goTo = v => { closeDrawer(); show(v); window.scrollTo({ top: 0 }); };
 const hashOf = v => v === "article" ? "article-" + S.article : v === "user" ? "user-" + S.user : v === "reset" ? "reset-" + S.resetToken : v === "transit" && S.transitRoute ? "transit-" + encodeURIComponent(S.transitRoute) : v;
 document.addEventListener("click", e => {
+  // A heart first, so liking never opens the story
+  const l = e.target.closest("[data-like]");
+  if (l) { e.preventDefault(); toggleLike(l); return; }
   const a = e.target.closest("[data-article]");
   if (a) { e.preventDefault(); return goTo("article-" + a.dataset.article); }
   const p = e.target.closest("[data-user]");
@@ -351,7 +429,7 @@ async function loadAlerts() {
   if (S.current === "home") renderBanners(); else if (S.current === "notices") renderNotices();
 }
 async function loadMe() {
-  try { const d = await getJSON("/api/me"); S.me = d.user; S.providers = d.providers; } catch (e) {}
+  try { const d = await getJSON("/api/me"); S.me = d.user; S.providers = d.providers; S.meKnown = true; } catch (e) {}
   renderMeButton();
   if (S.current === "profile") renderProfile();
   if (S.current === "article") renderComposer();
@@ -426,4 +504,4 @@ Promise.all([loadMe(), loadStories(), loadAlerts(), loadWeather()]);
 setInterval(() => { if (!document.hidden && (S.current === "home" || S.current === "articles" || S.current === "notices")) loadStories(); }, 20000);
 setInterval(() => { if (!document.hidden) { loadAlerts(); loadWeather(); } }, 10 * 60000);
 
-export { $, esc, linkify, fmt, hm, shortDate, fullDate, ago, S, reported, PERSON_SVG, hue, avatar, tms, loadingMsg, reducedMotion, chatHidden, setChatHidden, applyChatState, wireChat, back, lazy, openAlerts, goTo, loadStories, loadMe };
+export { $, esc, linkify, fmt, hm, shortDate, fullDate, ago, S, reported, PERSON_SVG, hue, avatar, tms, loadingMsg, reducedMotion, chatHidden, setChatHidden, applyChatState, wireChat, back, lazy, openAlerts, goTo, loadStories, loadMe, HEART_SVG, likeLabel, likeButton, showNote };

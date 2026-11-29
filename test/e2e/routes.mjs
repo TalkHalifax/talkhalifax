@@ -97,6 +97,7 @@ const SEED_ALERTS = `INSERT INTO feeds (name, body, updated_at) VALUES ('alerts'
 // The API checks' own fake accounts, sessions, stories, chat messages, comments and report. Times are in ms, as the app keeps them.
 const T = Date.now();
 const dayBefore = new Date(Date.parse(now) - 864e5).toISOString().replace(/\.\d+Z$/, "Z"); // sorts below the cards above
+const twoDaysBefore = new Date(Date.parse(now) - 2 * 864e5).toISOString().replace(/\.\d+Z$/, "Z");
 const apiUser = (id, provider, sub, name, role) => `INSERT INTO users (id, provider, provider_sub, name, email, role, created_at, password_hash) VALUES (${[id, provider, sub, name, "", role].map(q).join(", ")}, ${T - 2 * 864e5}, NULL);`;
 const apiSession = (id, user, expires) => `INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (${q(id)}, ${q(user)}, ${T}, ${expires});`;
 const apiStory = (id, stage, headline, at) => `INSERT INTO stories (id, kind, section, area, headline, dek, facts, body, means, source_url, published_at, updated_at, stage, developing_since)
@@ -111,10 +112,14 @@ const SEED_API = [
   apiUser("u_e2e_reset", "password", "e2e_reset", "E2E Reset", "member"),
   apiUser("u_e2e_google", "google", "e2e-google-sub", "E2E Google", "member"),
   apiUser("u_e2e_delete", "password", "e2e_delete", "E2E Delete", "member"),
+  // Banned from the start, for the likes checks (u_e2e_ban is banned and unbanned by the ban checks)
+  apiUser("u_e2e_likeban", "password", "e2e_likeban", "E2E Like Ban", "member"),
+  "UPDATE users SET banned = 1 WHERE id = 'u_e2e_likeban';",
   apiSession("s_e2e_mod", "u_e2e_mod", T + 864e5),
   apiSession("s_e2e_member", "u_e2e_member", T + 864e5),
   apiSession("s_e2e_other", "u_e2e_other", T + 864e5),
   apiSession("s_e2e_delete", "u_e2e_delete", T + 864e5),
+  apiSession("s_e2e_likeban", "u_e2e_likeban", T + 864e5),
   apiSession("s_e2e_expired", "u_e2e_member", T - 1000),
   apiStory("e2e-api-archived", "archived", "An API story that has settled", dayBefore),
   apiStory("e2e-api-draft", "draft", "An API draft", now),
@@ -125,9 +130,21 @@ const SEED_API = [
   apiComment("c_e2e_other", "u_e2e_other", "Another seeded comment"),
   apiComment("c_e2e_seeded", "u_e2e_other", "A seeded comment"),
   `INSERT INTO reports (id, kind, target_id, story_id, author_id, text, reporter_id, created_at, resolved) VALUES ('r_e2e_1', 'comment', 'c_e2e_seeded', 'e2e-api-archived', 'u_e2e_other', 'A seeded comment', 'u_e2e_member', ${T}, NULL);`,
+  // One like on the archived API article, by another reader
+  `INSERT INTO story_likes (story_id, user_id, created_at) VALUES ('e2e-api-archived', 'u_e2e_other', ${T});`,
+].join(" ");
+// #130: Home's Latest cards and the like heart in the browser. A settled story with a two-line headline (157 characters,
+// ASCII, no quotes: q() doesn't escape them), the oldest of the three, so Latest reads e2e-article, e2e-api-archived,
+// e2e-long; and a reader of its own for the signed-in heart, so the browser never touches the API checks' accounts.
+const LONG = "A long settled story about how the council voted on harbour ferry fares, bus routes, snow clearing budgets and new bike lanes across the whole Halifax region";
+const SEED_LATEST = [
+  apiStory("e2e-long", "archived", LONG, twoDaysBefore),
+  apiUser("u_e2e_liker", "password", "e2e_liker", "E2E Liker", "member"),
+  apiSession("s_e2e_liker", "u_e2e_liker", T + 864e5),
 ].join(" ");
 // This run's marker: a user only this run's data has, so the Worker on the port can be checked as ours. A user, not a
-// story, since some checks count stories exactly.
+// story, since some checks count stories exactly: Developing pins exactly three, and Latest has exactly three cards
+// (the #62 T2 Latest checks, the offline check, and the equal-height checks).
 const SEED_RUN = apiUser(RUN_USER, "password", `e2e_run_${RUN}`, "E2E Run", "member");
 
 function browserPath() {
@@ -155,7 +172,7 @@ await checkSwPush(ok);
 
 rmSync(DATA, { recursive: true, force: true });
 npx([...WRANGLER, "d1", "migrations", "apply", "talkhalifax-test", "--local", "--persist-to", DATA]);
-writeFileSync(`${DATA}/seed.sql`, `${SEED} ${SEED_WATER} ${SEED_LAYOUT} ${SEED_WEATHER} ${SEED_ALERTS} ${SEED_API} ${SEED_RUN}`);
+writeFileSync(`${DATA}/seed.sql`, `${SEED} ${SEED_WATER} ${SEED_LAYOUT} ${SEED_WEATHER} ${SEED_ALERTS} ${SEED_API} ${SEED_LATEST} ${SEED_RUN}`);
 npx([...WRANGLER, "d1", "execute", "talkhalifax-test", "--local", "--persist-to", DATA, "--file", `${DATA}/seed.sql`]);
 
 // Both ports again, just before the Worker starts, since something may have taken them meanwhile. E2E_PORT taken: stop.
@@ -249,6 +266,26 @@ try {
     ok(s.widths.length === 3 && s.widths.every(w => w >= 0.8 && w <= 0.9) && s.peeks && s.overflows, `${tag}: each swipe card is about 85% wide and the next one peeks in`, s.widths.map(w => w.toFixed(2)).join(", "));
     ok(s.before.fits && s.before.x === 0 && s.scrolled > 0 && s.after.fits && s.after.x === 0, `${tag}: scrolling the swipe row to its end scrolls only the row, never the page`, JSON.stringify({ before: s.before, after: s.after, scrolled: s.scrolled }));
   };
+  // #130: the Latest cards' heights, and how many lines e2e-article's and e2e-long's headlines take (the distinct line
+  // tops of the headline's text). One evaluate. No pixel value is pinned: only that every card is the same height.
+  const latestHeights = p => p.evaluate(() => {
+    const lines = id => {
+      const tt = document.querySelector(`#feed .lc-open[data-article="${id}"] .tt`);
+      if (!tt) return 0;
+      const range = document.createRange();
+      range.selectNodeContents(tt);
+      return new Set([...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).map(r => Math.round(r.top))).size;
+    };
+    return { heights: [...document.querySelectorAll("#feed .latest-card")].map(c => c.offsetHeight), short: lines("e2e-article"), long: lines("e2e-long") };
+  });
+  const sameHeights = h => h.heights.length === 3 && h.heights.every(x => x > 0 && x === h.heights[0]) && h.short === 1 && h.long >= 2;
+  const heightsText = h => `heights ${h.heights.join("/")}; lines ${h.short} and ${h.long}`;
+  // #130: a story's likes as the server has them ({ count, mine }, or null), signed out or with a session. Plain requests,
+  // like the API block's call(), which is defined further down.
+  const storyLikes = (id, as) => fetch(`${B}/api/stories/${id}`, { headers: as ? { cookie: `th_session=${as}` } : {} })
+    .then(r => r.json()).then(d => d?.story?.likes ?? null, () => null);
+  // The heart's label, as app.js's likeLabel writes it
+  const likeText = (n, mine) => `${mine ? "Unlike" : "Like"} this story. ${n} ${n === 1 ? "like" : "likes"}`;
 
   for (const [width, height, label] of [[1280, 900, "desktop"], [375, 812, "phone"]]) {
     const open = async hash => {
@@ -329,6 +366,81 @@ try {
       ok(foot.includes("Stories are written by AI from official releases and may contain mistakes; each one links to its original."), `${label}: the footer says stories are written by AI and link to their originals`);
       ok(foot.includes("Outage figures from Nova Scotia Power."), `${label}: the footer credits Nova Scotia Power for outage figures`);
       await p.close();
+    }
+
+    // #129: the links to the home page say Home. The header link (desktop), the menu link (phone), the footer link, the
+    // story back buttons, and Home's own heads, which still say Developing. Every click is a real one, and every read
+    // after a click waits for the state it expects first.
+    {
+      const shownView = (p, v) => p.waitForFunction(id => document.getElementById(id)?.hidden === false, { timeout: 5000 }, v).then(() => "", () => `#${v} didn't show`);
+      // T1: on desktop the header link reads Home, and opens Home as the current page
+      if (width === 1280) {
+        const p = await open("articles");
+        const text = await p.evaluate(() => document.querySelector('.hnav [data-go="home"]')?.innerText ?? "");
+        const why = (await tryClick(p, '.hnav [data-go="home"]')) || await shownView(p, "home");
+        const got = await p.evaluate(() => ({ home: document.getElementById("home")?.hidden === false, hash: location.hash, current: document.querySelector('.hnav [data-go="home"]')?.getAttribute("aria-current") ?? "" }));
+        ok(!why && text === "Home" && got.home && got.hash === "#home" && got.current === "page", `${label}: the header link to Home says Home, and opens Home as the current page`, why || `"${text}", ${JSON.stringify(got)}`);
+        await p.close();
+      }
+      // T2: on a phone the menu's link reads Home with the LIVE count, opens Home, closes the menu, and is current after
+      if (width === 375) {
+        const p = await open("articles");
+        // The menu counts LIVE from the stories, so wait until they're in (Articles shows them; #pins fills only on Home)
+        await p.waitForSelector('#articles [data-article="e2e-article"]', { timeout: 10000 }).catch(() => {});
+        const openMenu = async () => (await tryClick(p, "#meBtn")) || p.waitForFunction(() => document.getElementById("navDrawer")?.open === true, { timeout: 5000 }).then(() => "", () => "the menu didn't open");
+        let why = await openMenu();
+        const link = await p.evaluate(() => {
+          const a = document.querySelector('#navDrawer .dr-link[data-go="home"]');
+          return { found: !!a, text: [...(a?.childNodes ?? [])].find(n => n.nodeType === 3)?.textContent.trim() ?? "", live: a?.querySelector(".n")?.textContent.trim() ?? "" };
+        });
+        ok(!why && link.found && link.text === "Home" && link.live === "3 LIVE", `${label}: the menu's Home link says Home, with 3 LIVE`, why || JSON.stringify(link));
+        // The menu slides in (styles.css: .drawer[open] runs dr-in for .28s, its ::backdrop dr-fade); click only once it has stopped
+        why = why || await p.waitForFunction(() => document.getElementById("navDrawer")?.getAnimations({ subtree: true }).length === 0, { timeout: 5000 }).then(() => "", () => "the menu's slide-in didn't finish");
+        why = why || await tryClick(p, '#navDrawer .dr-link[data-go="home"]');
+        if (!why) why = await p.waitForFunction(() => document.getElementById("home")?.hidden === false && document.getElementById("navDrawer")?.open === false, { timeout: 5000 }).then(() => "", () => "Home didn't show with the menu closed");
+        const went = await p.evaluate(() => ({ home: document.getElementById("home")?.hidden === false, closed: document.getElementById("navDrawer")?.open === false }));
+        if (!why) why = await openMenu();
+        const current = await p.evaluate(() => document.querySelector('#navDrawer .dr-link[data-go="home"]')?.getAttribute("aria-current") ?? "");
+        ok(!why && went.home && went.closed && current === "page", `${label}: the menu's Home link opens Home, closes the menu, and is the current page when reopened`, why || `${JSON.stringify(went)}, aria-current ${current}`);
+        await p.close();
+      }
+      // T3: the footer link reads Home
+      {
+        const p = await open("home");
+        const text = await p.evaluate(() => document.querySelector('.site-foot .sf-col [data-go="home"]')?.innerText ?? "");
+        ok(text === "Home", `${label}: the footer link to Home says Home`, text);
+        await p.close();
+      }
+      // T4: a developing story goes back to Home; a settled one to Articles, a notice to Notices
+      {
+        const p = await open("article-e2e-developing");
+        const h = await heading(p, "A story still developing");
+        const back = await p.evaluate(() => { const b = document.querySelector("#article .back"); return { text: b?.innerText ?? "", go: b?.dataset.go ?? "" }; });
+        const why = (await tryClick(p, "#article .back")) || await shownView(p, "home");
+        const got = await view(p);
+        ok(!why && h === "A story still developing" && back.text === "← Home" && back.go === "home" && got === "home", `${label}: a developing story's back button says ← Home and goes Home`, why || `${h} | ${back.text} | ${back.go} | ${got}`);
+        await p.close();
+        const backOf = async (id, headline) => {
+          const a = await open(`article-${id}`);
+          const hl = await heading(a, headline);
+          const text = await a.evaluate(() => document.querySelector("#article .back")?.innerText ?? "");
+          await a.close();
+          return hl === headline ? text : `${id} didn't load`;
+        };
+        const settled = await backOf("e2e-article", "A story that has settled"), notice = await backOf("e2e-notice", "A notice about a road");
+        ok(settled === "← Articles" && notice === "← Notices", `${label}: a settled story goes back to Articles, a notice to Notices`, `${settled} | ${notice}`);
+      }
+      // T5 and T6: Home's heads still say Developing; nothing on Home, or in the phone's menu, says Developing Stories
+      {
+        const p = await open("home");
+        await p.waitForSelector('#pins [data-article="e2e-developing"]', { timeout: 10000 }).catch(() => {});
+        const heads = await p.evaluate(() => ({ sec: document.getElementById("pinsH")?.textContent.trim() ?? "", h1: document.querySelector("#home h1")?.textContent.trim() ?? "" }));
+        ok(heads.sec === "Developing" && heads.h1 === "Developing and latest stories", `${label}: Home's section head still reads Developing, and its h1 Developing and latest stories`, `${heads.sec} | ${heads.h1}`);
+        const why = width === 375 ? (await tryClick(p, "#meBtn")) || await p.waitForFunction(() => document.getElementById("navDrawer")?.open === true, { timeout: 5000 }).then(() => "", () => "the menu didn't open") : "";
+        const old = await p.evaluate(() => ({ pins: !!document.querySelector('#pins [data-article="e2e-developing"]'), text: document.body.innerText.includes("Developing Stories"), all: document.body.textContent.includes("Developing Stories") }));
+        ok(!why && old.pins && !old.text && !old.all, `${label}: nothing on Home or in the menu says Developing Stories`, why || JSON.stringify(old));
+        await p.close();
+      }
     }
 
     // Only a boil-water advisory pins to Home; one street's emergency shut-off stays on Notices
@@ -450,13 +562,14 @@ try {
       // #62 T2, filled by build 3: Home fills and shows its Developing pins, its Latest feed and its "Right now" rail
       await p.waitForSelector('#pins [data-article="e2e-developing"]', { timeout: 5000 }).catch(() => {});
       await p.waitForFunction(() => document.querySelectorAll("#railBody h3").length === 3, { timeout: 10000 }).catch(() => {});
+      await p.waitForFunction(() => document.querySelectorAll("#feed .latest-card").length === 3, { timeout: 10000 }).catch(() => {});
       const home = await p.evaluate(() => {
         const shown = id => { const el = document.getElementById(id); return !!el && el.hidden === false && el.getBoundingClientRect().height > 0; };
         const stamped = el => { const t = el.querySelector("time.stamp[datetime]"); return !!t && Number.isFinite(Date.parse(t.getAttribute("datetime"))); };
         const pins = document.getElementById("pins"), leads = [...document.querySelectorAll("#pins .card.lead")];
         const cards = [...document.querySelectorAll("#pins .card[data-article]")];
         const feed = [...document.getElementById("feed").children];
-        const rows = [...document.querySelectorAll("#feed .feed-row")];
+        const lcs = [...document.querySelectorAll("#feed .latest-card")];
         const rail = document.getElementById("railBody");
         const wx = rail.querySelector('a.feed-row[href="https://weather.gc.ca/"][target="_blank"][rel="noopener"]');
         const notices = [...rail.querySelectorAll("a.feed-row[data-article]")];
@@ -471,10 +584,24 @@ try {
           pinCards: cards.length,
           pinFt: cards.every(c => { const s = c.querySelector(".ft > .ft-start"); return !!s && stamped(s) && !!s.querySelector(".pill"); }),
           pinViewers: cards.every(c => !!c.querySelector(".ft-start + .viewers")),
-          feedKids: feed.length, feedRowsOnly: feed.every(el => el.matches("button.feed-row")), feedCards: document.querySelectorAll("#feed .card").length,
-          rowIds: rows.map(r => r.dataset.article),
-          rowPills: rows.map(r => r.querySelector(".pill")?.textContent.trim() ?? ""),
-          rowStamps: rows.length > 0 && rows.every(stamped),
+          feedKids: feed.length, feedCardsOnly: feed.every(el => el.matches("div.latest-card")),
+          feedRows: document.querySelectorAll("#feed .feed-row").length, feedCards: document.querySelectorAll("#feed .card").length,
+          cardIds: lcs.map(c => c.querySelector(".lc-open")?.dataset.article ?? ""),
+          cardStamps: lcs.length > 0 && lcs.every(c => {
+            const t = c.querySelector("time.lc-stamp[datetime]");
+            return !!t && Number.isFinite(Date.parse(t.getAttribute("datetime"))) && /^(Published|Updated) \S/.test(t.textContent.trim());
+          }),
+          stampTexts: lcs.map(c => c.querySelector(".lc-stamp")?.textContent.trim() ?? ""),
+          cardPills: document.querySelectorAll("#feed .latest-card .pill").length,
+          // The story opens only from the headline button; the heart carries the same story id as data-like, never data-article
+          cardWiring: lcs.length > 0 && lcs.every(c => {
+            const arts = c.querySelectorAll("[data-article]"), open = c.querySelector(":scope > button.lc-open");
+            const likes = c.querySelectorAll(".lc-counts .like[data-like]"), id = open?.dataset.article;
+            return arts.length === 1 && arts[0] === open && !!id && likes.length === 1 && likes[0].dataset.like === id
+              && !likes[0].hasAttribute("data-article") && c.querySelectorAll(".lc-counts .cmts").length === 1;
+          }),
+          stampFonts: lcs.map(c => { const t = c.querySelector(".lc-stamp"); return t ? getComputedStyle(t).fontFamily : ""; }),
+          bodyFont: getComputedStyle(document.body).fontFamily,
           firstTitle: document.querySelector("#feed .tt")?.textContent.trim() ?? "",
           railHeads: JSON.stringify([...rail.querySelectorAll("h3")].map(h => h.textContent.trim())),
           wx: !!wx, wxText: wx?.textContent ?? "", wxAbout: wx?.getAttribute("aria-label") ?? "",
@@ -493,10 +620,13 @@ try {
       ok(home.live === '"LIVE"', `${label}: the Developing head says LIVE`, home.live);
       ok(home.pinCards >= 1 && home.pinFt, `${label}: every pin has a timestamp and a message count`, `${home.pinCards} pins`);
       ok(home.pinCards >= 1 && home.pinViewers, `${label}: every pin has a viewer count`, `${home.pinCards} pins`);
-      ok(home.feedKids >= 1 && home.feedRowsOnly && home.feedCards === 0, `${label}: Latest is feed rows only, no cards`, `${home.feedKids} children, ${home.feedCards} cards`);
-      ok(JSON.stringify(home.rowIds) === JSON.stringify(["e2e-article", "e2e-api-archived"]), `${label}: Latest lists the settled stories newest first`, home.rowIds.join(", "));
-      ok(home.rowPills.length > 0 && home.rowPills.every(t => t === "Story") && home.rowStamps, `${label}: each Latest row reads Story, with a timestamp`, home.rowPills.join(" | "));
-      ok(home.firstTitle === "A story that has settled", `${label}: the first Latest row is the settled story`, home.firstTitle);
+      ok(home.feedKids >= 1 && home.feedCardsOnly && home.feedRows === 0 && home.feedCards === 0, `${label}: Latest is Latest cards only, no feed rows or cards`, `${home.feedKids} children, ${home.feedRows} rows, ${home.feedCards} cards`);
+      ok(JSON.stringify(home.cardIds) === JSON.stringify(["e2e-article", "e2e-api-archived", "e2e-long"]), `${label}: Latest lists the settled stories newest first`, home.cardIds.join(", "));
+      ok(home.cardStamps, `${label}: each Latest card reads Published or Updated, with a timestamp`, home.stampTexts.join(" | "));
+      ok(home.cardWiring, `${label}: each Latest card opens only from its headline, with a heart for its story and a comment count`, `${home.cardIds.length} cards`);
+      ok(home.cardPills === 0, `${label}: no Latest card has a pill`, `${home.cardPills} pills`);
+      ok(home.stampFonts.length > 0 && home.stampFonts.every(f => f === home.bodyFont && !/JetBrains Mono|monospace/i.test(f)), `${label}: the Latest stamp is in the body font, not mono`, [...new Set(home.stampFonts)].join(" | ") || "no stamps");
+      ok(home.firstTitle === "A story that has settled", `${label}: the first Latest card is the settled story`, home.firstTitle);
       ok(home.railHeads === JSON.stringify(["Weather", "Weather watches and statements", "Notices"]), `${label}: the Right now heads are Weather, watches and statements, then Notices`, home.railHeads);
       ok(home.wx && home.wxText.includes("15°C") && home.wxText.includes("Sunny") && home.wxAbout.includes("feels like 15°C"), `${label}: the rail's weather row links to Environment Canada`, `${home.wxText.trim()} | ${home.wxAbout}`);
       ok(home.railText.includes("Rainfall watch in effect") && !home.railText.includes("Wind warning in effect"), `${label}: the rail lists the weather watch, not the warning`);
@@ -540,7 +670,7 @@ try {
       ok(JSON.stringify([...noRepeat.ids].sort()) === JSON.stringify(["e2e-notice", "hw-e2e-changed", "hw-e2e-shutoff"]) && noRepeat.hrefs, `${label}: the rail shows the notices the alert bar doesn't hold`, noRepeat.ids.join(", "));
       ok(noRepeat.bar.includes("hw-e2e-boil") && noRepeat.ids.length > 0 && noRepeat.ids.every(id => !noRepeat.bar.includes(id)), `${label}: no notice in the rail is also in the alert bar`, `rail ${noRepeat.ids.join(", ")}; bar ${noRepeat.bar.join(", ")}`);
 
-      // A Latest row opens its story, the way readers get there
+      // A Latest card opens its story, the way readers get there
       {
         const f = await open("home");
         await f.waitForSelector('#feed [data-article="e2e-article"]', { timeout: 5000 }).catch(() => {});
@@ -551,7 +681,7 @@ try {
           await wait(600);
         }
         const hash = await f.evaluate(() => location.hash);
-        ok(hash === "#article-e2e-article" && await heading(f, "A story that has settled") === "A story that has settled" && await view(f) === "article", `${label}: clicking a Latest row opens its story`, `${hash} ${await view(f)}`);
+        ok(hash === "#article-e2e-article" && await heading(f, "A story that has settled") === "A story that has settled" && await view(f) === "article", `${label}: clicking a Latest card opens its story`, `${hash} ${await view(f)}`);
         await f.close();
       }
 
@@ -631,16 +761,115 @@ try {
       const off = await p.evaluate(() => ({
         viewers: [...document.querySelectorAll("#pins .viewers")].map(v => v.textContent.trim()),
         rail: document.getElementById("homeRail").hidden === false,
-        rows: document.querySelectorAll("#feed .feed-row").length,
+        cards: document.querySelectorAll("#feed .latest-card").length,
       }));
       ok(off.viewers.length >= 1 && off.viewers.every(t => t.includes("last seen")), `${label}: offline, every viewer count reads last seen`, off.viewers.join(" | "));
-      ok(off.rail && off.rows === 2, `${label}: offline, Home keeps its rail and its feed`, `rail ${off.rail ? "shown" : "hidden"}, ${off.rows} rows`);
+      ok(off.rail && off.cards === 3, `${label}: offline, Home keeps its rail and its Latest cards`, `rail ${off.rail ? "shown" : "hidden"}, ${off.cards} cards`);
       await p.setOfflineMode(false);
       await p.evaluate(() => window.dispatchEvent(new Event("online")));
       await p.waitForFunction(() => ![...document.querySelectorAll("#pins .viewers")].some(e => e.textContent.includes("last seen")), { timeout: 5000 }).catch(() => {});
       const on = await p.evaluate(() => [...document.querySelectorAll("#pins .viewers")].map(v => v.textContent.trim()));
       ok(on.length >= 1 && !on.some(t => t.includes("last seen")), `${label}: back online, the viewer counts are live again`, on.join(" | "));
       await p.close();
+    }
+
+    // #130: every Latest card is the same height, whether its headline takes one line (e2e-article) or two (e2e-long)
+    {
+      const p = await open("home");
+      await p.waitForFunction(() => document.querySelectorAll("#feed .latest-card").length === 3, { timeout: 10000 }).catch(() => {});
+      await p.evaluate(() => document.fonts.ready.then(() => true));
+      const h = await latestHeights(p);
+      ok(sameHeights(h), `${label}: every Latest card is the same height, 1-line and 2-line headlines alike`, heightsText(h));
+      await p.close();
+    }
+
+    // #130: signed out, a Latest heart shows the sign-in note and calls no API, and never opens the story
+    {
+      const p = await open("home");
+      await p.waitForFunction(() => document.querySelectorAll("#feed .latest-card").length === 3, { timeout: 10000 }).catch(() => {});
+      // Until /api/me has answered, the app doesn't know it's signed out and a tap sends the like (the 401 shows the note).
+      // loadMe sets S.me and then calls renderMeButton, which turns #meBtn from index.html's "Your profile" to "Sign in"
+      // when no one is signed in: so "Sign in" means S.me is settled as signed out, and the tap must send nothing.
+      const known = await p.waitForFunction(() => !!document.querySelector('#meBtn[aria-label="Sign in"]'), { timeout: 10000 })
+        .then(() => "", () => "the page never settled as signed out (#meBtn didn't read Sign in)");
+      const likeCalls = [];
+      p.on("request", r => { try { if (/\/like$/.test(new URL(r.url()).pathname)) likeCalls.push(`${r.method()} ${r.url()}`); } catch { /* not a URL */ } });
+      const why = known || await tryClick(p, '#feed .like[data-like="e2e-article"]');
+      if (!why) await p.waitForFunction(() => (document.querySelector("body > .page-note")?.textContent.trim() ?? "") !== "", { timeout: 5000 }).catch(() => {});
+      await wait(300);
+      const note = await p.evaluate(() => {
+        const n = document.querySelector("body > .page-note");
+        return { found: !!n, role: n?.getAttribute("role") ?? "", text: n?.textContent.trim() ?? "", link: !!n?.querySelector('a[href="#profile"]'), hash: location.hash };
+      });
+      const got = await view(p);
+      ok(!why && likeCalls.length === 0 && note.found && note.role === "status" && note.text.includes("to like stories.") && note.link, `${label}: signed out, tapping a Latest heart shows the sign-in note and calls no API`, why || `${likeCalls.length} like requests; ${JSON.stringify(note)}`);
+      ok(!why && note.hash === "#home" && got === "home", `${label}: signed out, tapping the heart doesn't open the story`, why || `${note.hash} ${got}`);
+      await p.close();
+    }
+
+    // #130: signed in (a reader of its own, in its own browser context), the heart likes the story and takes the like
+    // back, on every heart for it, as the server has it, and never opens the story. The like is always taken back at the end.
+    {
+      const ctx = await browser.createBrowserContext();
+      const HEART = '#feed .like[data-like="e2e-article"]', LIKER = "s_e2e_liker";
+      try {
+        // The context's own cookie call (the page-level one is deprecated), on this run's host, before any page loads
+        const cookieWhy = await ctx.setCookie({ name: "th_session", value: LIKER, domain: new URL(B).hostname, path: "/" })
+          .then(() => "", e => `couldn't set the session cookie: ${String(e?.message ?? e).split("\n")[0]}`);
+        const p = await ctx.newPage();
+        p.on("pageerror", e => errors.push(`${label} #home (signed in): ${e.message}`));
+        await p.setViewport({ width, height, isMobile: width < 500, hasTouch: width < 500 });
+        await p.goto(`${B}/#home`, { waitUntil: "load" });
+        // index.html starts #meBtn as "Your profile"; once S.me loads it reads "Your profile (E2E Liker)"
+        const ready = cookieWhy || await p.waitForFunction(sel => !!document.querySelector('#meBtn[aria-label^="Your profile ("]') && !!document.querySelector(sel), { timeout: 10000 }, HEART)
+          .then(() => "", () => "not signed in, or no heart for e2e-article");
+        const read = () => p.evaluate(() => {
+          const bs = [...document.querySelectorAll('[data-like="e2e-article"]')];
+          return { n: bs.length, pressed: bs.map(b => b.getAttribute("aria-pressed")), counts: bs.map(b => b.querySelector("b")?.textContent.trim() ?? ""), labels: bs.map(b => b.getAttribute("aria-label") ?? ""), hash: location.hash };
+        });
+        const start = await read();
+        const n0 = Number(start.counts[0]);
+        // One real tap, waiting for its request's answer, then for every heart to be settled in the state it expects
+        const tap = async (method, pressed) => {
+          const answer = p.waitForResponse(r => { try { return new URL(r.url()).pathname === "/api/stories/e2e-article/like" && r.request().method() === method; } catch { return false; } }, { timeout: 10000 }).catch(() => null);
+          const [res, clickWhy] = await Promise.all([answer, ready ? Promise.resolve(ready) : tryClick(p, HEART)]);
+          let why = clickWhy || (res ? "" : `no ${method} answer`);
+          if (!why) why = await p.waitForFunction(want => { const bs = [...document.querySelectorAll('[data-like="e2e-article"]')]; return bs.length > 0 && bs.every(b => !b.hasAttribute("aria-busy") && b.getAttribute("aria-pressed") === want); }, { timeout: 5000 }, pressed)
+            .then(() => "", () => `the heart didn't settle on aria-pressed ${pressed}`);
+          return { why, status: res?.status() ?? 0, after: await read(), server: await storyLikes("e2e-article", LIKER), view: await view(p) };
+        };
+        const showsAll = (s, n, mine) => s.n >= 1 && s.pressed.every(x => x === String(mine)) && s.counts.every(c => c === String(n)) && s.labels.every(l => l === likeText(n, mine));
+        const ok1 = Number.isInteger(n0) && n0 >= 0 && start.n >= 1 && start.pressed.every(x => x === "false");
+        const liked = await tap("PUT", "true");
+        ok(!liked.why && ok1 && liked.status === 200 && showsAll(liked.after, n0 + 1, true) && JSON.stringify(liked.server) === JSON.stringify({ count: n0 + 1, mine: true }), `${label}: signed in, tapping the heart likes the story`,
+          liked.why || `start ${JSON.stringify(start)}; HTTP ${liked.status}; ${JSON.stringify(liked.after)}; server ${JSON.stringify(liked.server)}`);
+        ok(!liked.why && liked.after.hash === "#home" && liked.view === "home", `${label}: signed in, tapping the heart doesn't open the story`, liked.why || `${liked.after.hash} ${liked.view}`);
+        const unliked = await tap("DELETE", "false");
+        ok(!unliked.why && ok1 && unliked.status === 200 && showsAll(unliked.after, n0, false) && JSON.stringify(unliked.server) === JSON.stringify({ count: n0, mine: false }), `${label}: tapping it again takes the like back`,
+          unliked.why || `HTTP ${unliked.status}; ${JSON.stringify(unliked.after)}; server ${JSON.stringify(unliked.server)}`);
+        await p.close();
+      } finally {
+        // Whatever happened above, the liker's like comes off, so the next width (and the API block) start from the seed
+        await fetch(`${B}/api/stories/e2e-article/like`, { method: "DELETE", headers: { origin: B, cookie: `th_session=${LIKER}` } }).catch(() => {});
+        await ctx.close().catch(() => {});
+      }
+    }
+
+    // #130: the story page's heart: an archived article has one, with the server's count; a notice has none. Read-only.
+    {
+      const p = await open("article-e2e-api-archived");
+      const h = await heading(p, "An API story that has settled");
+      const [page, server] = await Promise.all([
+        p.evaluate(() => { const bs = [...document.querySelectorAll("#article .like[data-like]")]; return { n: bs.length, id: bs[0]?.dataset.like ?? "", count: bs[0]?.querySelector("b")?.textContent.trim() ?? "" }; }),
+        storyLikes("e2e-api-archived"),
+      ]);
+      ok(h === "An API story that has settled" && page.n === 1 && page.id === "e2e-api-archived" && /^\d+$/.test(page.count) && Number(page.count) === server?.count, `${label}: an archived article's page has one heart with its count`, `${h}; ${page.n} hearts, for ${page.id}, count ${page.count}, server ${JSON.stringify(server)}`);
+      await p.close();
+      const n = await open("article-e2e-notice");
+      const nh = await heading(n, "A notice about a road");
+      const hearts = await n.evaluate(() => document.querySelectorAll("#article .like").length);
+      ok(nh === "A notice about a road" && hearts === 0, `${label}: a notice's page has no heart`, `${nh}; ${hearts} hearts`);
+      await n.close();
     }
 
     // Home's rail when the weather comes last: watches and notices show first, and the weather joins them when it lands,
@@ -929,6 +1158,16 @@ try {
       if (w === 759) await checkSwipe(p, "759");
       await p.close();
     }
+
+    // #130: every Latest card is the same height at 760px and 1024px too, as at 375px and 1280px in the loop above
+    for (const w of [760, 1024]) {
+      const p = await openAt(w, "home");
+      await p.waitForFunction(() => document.querySelectorAll("#feed .latest-card").length === 3, { timeout: 10000 }).catch(() => {});
+      await p.evaluate(() => document.fonts.ready.then(() => true));
+      const h = await latestHeights(p);
+      ok(sameHeights(h), `${w}: every Latest card is the same height, 1-line and 2-line headlines alike`, heightsText(h));
+      await p.close();
+    }
   }
 
   ok(!errors.length, "no script errors", errors.slice(0, 5).join("; "));
@@ -1013,6 +1252,24 @@ try {
     r = await api("POST", "/api/stories/e2e-article");
     ok(r.status === 200, "api: POST /api/stories/:id (today: 200, no method check, JOB-10 may change)", http(r));
 
+    // Likes: reading. e2e-api-archived is an article with one seeded like, by u_e2e_other
+    const LIKED = "e2e-api-archived";
+    const likesIn = (body, id) => (body?.stories || []).find(s => s.id === id)?.likes;
+    r = await api("GET", "/api/stories");
+    const allLikes = (r.body?.stories || []).map(s => s.likes);
+    ok(r.status === 200 && allLikes.length > 0 && allLikes.every(l => Number.isInteger(l?.count) && l.mine === false), "api: signed out, every story in /api/stories has likes, none of them mine", http(r));
+    ok(JSON.stringify(likesIn(r.body, LIKED)) === '{"count":1,"mine":false}', "api: /api/stories counts the seeded like", JSON.stringify(likesIn(r.body, LIKED)));
+    r = await api("GET", "/api/stories", { as: MEMBER });
+    ok(r.status === 200 && JSON.stringify(likesIn(r.body, LIKED)) === '{"count":1,"mine":false}', "api: as a member who hasn't liked it, mine is false", JSON.stringify(likesIn(r.body, LIKED)));
+    r = await api("GET", "/api/stories", { as: "s_e2e_other" });
+    ok(r.status === 200 && JSON.stringify(likesIn(r.body, LIKED)) === '{"count":1,"mine":true}', "api: as the reader who liked it, mine is true", JSON.stringify(likesIn(r.body, LIKED)));
+    r = await api("GET", `/api/stories/${LIKED}`);
+    ok(r.status === 200 && JSON.stringify(r.body?.story?.likes) === '{"count":1,"mine":false}', "api: one story has its likes, signed out", JSON.stringify(r.body?.story?.likes));
+    r = await api("GET", `/api/stories/${LIKED}`, { as: MEMBER });
+    ok(r.status === 200 && JSON.stringify(r.body?.story?.likes) === '{"count":1,"mine":false}', "api: one story as a member who hasn't liked it", JSON.stringify(r.body?.story?.likes));
+    r = await api("GET", `/api/stories/${LIKED}`, { as: "s_e2e_other" });
+    ok(r.status === 200 && JSON.stringify(r.body?.story?.likes) === '{"count":1,"mine":true}', "api: one story as the reader who liked it", JSON.stringify(r.body?.story?.likes));
+
     // Public profiles
     r = await api("GET", "/api/users/u_e2e_member");
     const pu = r.body;
@@ -1052,7 +1309,7 @@ try {
     r = await api("GET", "/api/events");
     ok(r.status === 503, "api: GET /api/events with no events (today: 503)", http(r));
     r = await api("GET", "/api/events/ingest");
-    ok(r.status === 405, "api: GET /api/events/ingest (today: 405, the only 405)", http(r));
+    ok(r.status === 405, "api: GET /api/events/ingest (today: 405, as is a wrong method on /api/stories/:id/like)", http(r));
     r = await api("POST", "/api/events/ingest", { json: {} });
     ok(r.status === 401, "api: /api/events/ingest without its token is 401", http(r));
     r = await api("GET", "/api/push");
@@ -1112,6 +1369,38 @@ try {
     ok(r.status === 200 && r.body?.ok === true, "api: a moderator deletes anyone's comment", http(r));
     r = await api("GET", "/api/comments/c_e2e_other");
     ok(r.status === 404, "api: GET /api/comments/:id (today: 404, not 405, JOB-10 may change)", http(r));
+
+    // Likes: liking and taking it back, on the archived API article (one seeded like by u_e2e_other). No body, so no content type
+    const LIKE = id => `/api/stories/${id}/like`;
+    const likesAre = (want) => JSON.stringify(r.body) === JSON.stringify({ likes: want });
+    r = await api("GET", LIKE(LIKED), { as: MEMBER });
+    ok(r.status === 405 && r.body?.error === "Method not allowed", "api: GET on /api/stories/:id/like is 405", http(r));
+    r = await api("PUT", LIKE(LIKED), { as: MEMBER, origin: null });
+    ok(r.status === 400 && r.body?.error === "Bad request", "api: a like without an origin is refused", http(r));
+    r = await api("PUT", LIKE(LIKED));
+    ok(r.status === 401 && r.body?.error === "Sign in to like stories.", "api: a like signed out is 401", http(r));
+    r = await api("PUT", LIKE(LIKED), { as: "s_e2e_likeban" });
+    ok(r.status === 403 && r.body?.error === "Your account can't like stories right now.", "api: a banned account can't like", http(r));
+    r = await api("PUT", LIKE("e2e-nope"), { as: MEMBER });
+    ok(r.status === 404 && r.body?.error === "Story not found.", "api: a like on an unknown story is 404", http(r));
+    r = await api("PUT", LIKE("e2e-api-draft"), { as: MEMBER });
+    ok(r.status === 404 && r.body?.error === "Story not found.", "api: a like on a draft is 404", http(r));
+    r = await api("PUT", LIKE("e2e-notice"), { as: MEMBER });
+    ok(r.status === 404 && r.body?.error === "Story not found.", "api: a notice can't be liked (404), only articles", http(r));
+    r = await api("PUT", LIKE(LIKED), { as: MEMBER });
+    ok(r.status === 200 && likesAre({ count: 2, mine: true }), "api: a member likes an article, and gets the new count", `${http(r)} ${JSON.stringify(r.body)}`);
+    r = await api("PUT", LIKE(LIKED), { as: MEMBER });
+    ok(r.status === 200 && likesAre({ count: 2, mine: true }), "api: liking it again changes nothing", `${http(r)} ${JSON.stringify(r.body)}`);
+    r = await api("GET", "/api/stories", { as: MEMBER });
+    ok(r.status === 200 && JSON.stringify(likesIn(r.body, LIKED)) === '{"count":2,"mine":true}', "api: and /api/stories shows the like as the member's", JSON.stringify(likesIn(r.body, LIKED)));
+    r = await api("DELETE", LIKE(LIKED), { as: MEMBER });
+    ok(r.status === 200 && likesAre({ count: 1, mine: false }), "api: a member takes the like back", `${http(r)} ${JSON.stringify(r.body)}`);
+    r = await api("DELETE", LIKE(LIKED), { as: MEMBER });
+    ok(r.status === 200 && likesAre({ count: 1, mine: false }), "api: taking it back again changes nothing", `${http(r)} ${JSON.stringify(r.body)}`);
+    r = await api("DELETE", LIKE(LIKED), { as: MEMBER, origin: null });
+    ok(r.status === 400 && r.body?.error === "Bad request", "api: taking a like back without an origin is refused", http(r));
+    r = await api("DELETE", LIKE(LIKED));
+    ok(r.status === 401 && r.body?.error === "Sign in to like stories.", "api: DELETE /api/stories/:id/like signed out, with no content-type, passes the origin check and is 401", http(r));
 
     // Reports: filing
     r = await api("POST", "/api/reports", { as: MEMBER, json: { kind: "message", id: "m_e2e_other" }, origin: null });

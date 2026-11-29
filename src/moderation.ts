@@ -69,7 +69,7 @@ async function removeMessages(env: Env, storyId: string, ids: string[]) {
   }
 }
 
-/** Everything someone has posted: chat messages in every room, and comments. */
+/** Everything someone has posted: chat messages in every room, comments, and their story likes. */
 async function removeEverything(env: Env, userId: string) {
   const rows = (await env.DB.prepare("SELECT id, story_id FROM message_index WHERE user_id = ? AND deleted = 0").bind(userId).all<{ id: string; story_id: string }>()).results;
   const byStory = new Map<string, string[]>();
@@ -77,6 +77,7 @@ async function removeEverything(env: Env, userId: string) {
   for (const [storyId, ids] of byStory) await removeMessages(env, storyId, ids);
   await env.DB.prepare("UPDATE comments SET deleted = 1 WHERE user_id = ?").bind(userId).run();
   await env.DB.prepare("UPDATE reports SET resolved = 'removed' WHERE author_id = ? AND resolved IS NULL").bind(userId).run();
+  await env.DB.prepare("DELETE FROM story_likes WHERE user_id = ?").bind(userId).run();
 }
 
 /** Ban or unban someone; `purge` also removes everything they've posted. Moderators and the journalist can't be banned. */
@@ -105,6 +106,7 @@ export async function deleteAccount(env: Env, user: User) {
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM reports WHERE reporter_id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM story_likes WHERE user_id = ?").bind(user.id),
   ]);
   return json({ ok: true });
 }
