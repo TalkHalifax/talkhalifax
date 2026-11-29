@@ -202,6 +202,39 @@ describe("signing out with hashed sessions", () => {
   });
 });
 
+// ---------- Sign-out checks the origin (issue #83) ----------
+describe("signing out checks the origin", () => {
+  const logout = (headers: Record<string, string>) =>
+    worker.fetch!(new Request(`${ORIGIN}/auth/logout`, { method: "POST", headers }) as never, env, {} as ExecutionContext);
+  for (const [label, headers] of [
+    ["no origin header", { cookie: `th_session=${RAW}` }],
+    ["another site's origin", { origin: "https://example.test", cookie: `th_session=${RAW}` }],
+  ] as const) {
+    it(`refuses ${label}: 403, no set-cookie, and the session lives on`, async () => {
+      await makeUser("u_h");
+      await seedSession(await sha(RAW), "u_h");
+      const r = await logout(headers);
+      expect(r.status).toBe(403);
+      expect(await r.json()).toEqual({ error: "Bad request" });
+      expect(r.headers.get("set-cookie")).toBeNull();
+      expect(await sessionIds()).toEqual([await sha(RAW)]);
+      expect(await whoIs(RAW)).toBe("u_h");
+    });
+  }
+  it("signs out with the right origin and no body or content type, like the site's button", async () => {
+    await makeUser("u_h");
+    await seedSession(await sha(RAW), "u_h");
+    const url = new URL(`${ORIGIN}/auth/logout`);
+    const req = new Request(url, { method: "POST", headers: { origin: ORIGIN, cookie: `th_session=${RAW}` } });
+    expect(req.headers.get("content-type")).toBeNull();
+    const r = await worker.fetch!(req as never, env, {} as ExecutionContext);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("set-cookie")).toBe(clearSessionCookie(url));
+    expect(await sessionIds()).toEqual([]);
+    expect(await whoIs(RAW)).toBeNull();
+  });
+});
+
 describe("changing a password with hashed sessions", () => {
   const OTHER_RAW = "s_otherrawotherrawotherra", OTHER_HASHED = "s_otherhashedotherhashedo";
   for (const current of ["hashed", "raw"] as const) {

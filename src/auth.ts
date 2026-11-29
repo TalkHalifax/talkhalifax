@@ -384,6 +384,8 @@ export async function handleAuth(req: Request, env: Env, url: URL): Promise<Resp
   }
 
   if (path === "/auth/logout" && req.method === "POST") {
+    // originMatches, not sameOrigin: the site's sign-out button sends a bodyless POST with no content type
+    if (!originMatches(req, url)) return json({ error: "Bad request" }, { status: 403 });
     const sid = cookies(req)[SESSION_COOKIE];
     // By hash; by the raw id only for an "s_" cookie (a row not yet upgraded), so a stored hash used as a cookie deletes nothing
     if (sid) {
