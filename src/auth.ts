@@ -347,6 +347,17 @@ export async function handleAuth(req: Request, env: Env, url: URL): Promise<Resp
     const infoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: `Bearer ${access_token}` } });
     if (!infoRes.ok) return new Response("Google sign-in failed. Please try again.", { status: 502 });
     const info = await infoRes.json<{ sub: string; name?: string; picture?: string; email?: string; email_verified?: boolean }>();
+    // A new Google account counts against the same per-connection cap as password sign-up; a returning one never does
+    const known = await env.DB.prepare("SELECT 1 FROM users WHERE provider = 'google' AND provider_sub = ?").bind(info.sub).first();
+    if (!known) {
+      const ip = req.headers.get("cf-connecting-ip") || "local";
+      if (!(await allow(env, `signup:${ip}`, 5, 3600_000))) {
+        return new Response("Too many new accounts from this connection. Try again in an hour.", {
+          status: 429,
+          headers: { "content-type": "text/plain; charset=utf-8", "set-cookie": setCookie(url, STATE_COOKIE, "", 0) },
+        });
+      }
+    }
     const userId = await upsertUser(env, {
       provider: "google", sub: info.sub, name: info.name || "", avatar: info.picture || "",
       email: info.email_verified ? info.email || "" : "",
@@ -384,6 +395,8 @@ export async function handleAuth(req: Request, env: Env, url: URL): Promise<Resp
   }
 
   if (path === "/auth/logout" && req.method === "POST") {
+    // originMatches, not sameOrigin: the site's sign-out button sends a bodyless POST with no content type
+    if (!originMatches(req, url)) return json({ error: "Bad request" }, { status: 403 });
     const sid = cookies(req)[SESSION_COOKIE];
     // By hash; by the raw id only for an "s_" cookie (a row not yet upgraded), so a stored hash used as a cookie deletes nothing
     if (sid) {

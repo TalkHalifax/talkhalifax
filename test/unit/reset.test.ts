@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { clearSessionCookie, makeResetToken, originMatches, sameOrigin } from "../../src/auth";
 import worker from "../../src/index";
 import { env, makeUser } from "./helpers";
@@ -199,6 +199,140 @@ describe("signing out with hashed sessions", () => {
     expect((await post("/auth/logout", {}, RAW)).status).toBe(200);
     expect(await sessionIds()).toEqual([]);
     expect(await whoIs(RAW)).toBeNull();
+  });
+});
+
+// ---------- Sign-out checks the origin (issue #83) ----------
+describe("signing out checks the origin", () => {
+  const logout = (headers: Record<string, string>) =>
+    worker.fetch!(new Request(`${ORIGIN}/auth/logout`, { method: "POST", headers }) as never, env, {} as ExecutionContext);
+  for (const [label, headers] of [
+    ["no origin header", { cookie: `th_session=${RAW}` }],
+    ["another site's origin", { origin: "https://example.test", cookie: `th_session=${RAW}` }],
+    ["the literal origin null", { origin: "null", cookie: `th_session=${RAW}` }],
+  ] as const) {
+    it(`refuses ${label}: 403, no set-cookie, and the session lives on`, async () => {
+      await makeUser("u_h");
+      await seedSession(await sha(RAW), "u_h");
+      const r = await logout(headers);
+      expect(r.status).toBe(403);
+      expect(await r.json()).toEqual({ error: "Bad request" });
+      expect(r.headers.get("set-cookie")).toBeNull();
+      expect(await sessionIds()).toEqual([await sha(RAW)]);
+      expect(await whoIs(RAW)).toBe("u_h");
+    });
+  }
+  it("signs out with the right origin and no body or content type, like the site's button", async () => {
+    await makeUser("u_h");
+    await seedSession(await sha(RAW), "u_h");
+    const url = new URL(`${ORIGIN}/auth/logout`);
+    const req = new Request(url, { method: "POST", headers: { origin: ORIGIN, cookie: `th_session=${RAW}` } });
+    expect(req.headers.get("content-type")).toBeNull();
+    const r = await worker.fetch!(req as never, env, {} as ExecutionContext);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("set-cookie")).toBe(clearSessionCookie(url));
+    expect(await sessionIds()).toEqual([]);
+    expect(await whoIs(RAW)).toBeNull();
+  });
+});
+
+// ---------- New Google accounts share sign-up's per-IP cap (issue #133) ----------
+describe("new Google accounts are capped per connection", () => {
+  const TOO_MANY = "Too many new accounts from this connection. Try again in an hour.";
+  const genv = { ...env, GOOGLE_CLIENT_ID: "dummy-id", GOOGLE_CLIENT_SECRET: "dummy-secret" } as typeof env;
+  let nextSub = "";
+  const stubGoogle = () => vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+    const to = String(input instanceof Request ? input.url : input);
+    const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    if (to === "https://oauth2.googleapis.com/token") return reply({ access_token: "t" });
+    if (to === "https://openidconnect.googleapis.com/v1/userinfo") return reply({ sub: nextSub, name: `Name ${nextSub}`, email_verified: false });
+    throw new Error(`Unexpected request to ${to}`);
+  });
+  /** Google's callback for this sub; with ip null, no cf-connecting-ip header is sent. */
+  const google = (sub: string, ip: string | null) => {
+    nextSub = sub;
+    return worker.fetch!(new Request(`${ORIGIN}/auth/google/callback?code=c&state=st`, {
+      headers: { cookie: "th_oauth=st|/#profile", ...(ip === null ? {} : { "cf-connecting-ip": ip }) },
+    }) as never, genv, {} as ExecutionContext);
+  };
+  const signup = (username: string, ip: string) =>
+    worker.fetch!(new Request(`${ORIGIN}/auth/signup`, {
+      method: "POST",
+      headers: { origin: ORIGIN, "content-type": "application/json", "cf-connecting-ip": ip },
+      body: JSON.stringify({ username, password: "a good password" }),
+    }) as never, genv, {} as ExecutionContext);
+  const hasSession = (r: Response) => r.headers.getSetCookie().some(c => /^th_session=s_/.test(c));
+  const googleRows = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE provider = 'google'").first<{ n: number }>())!.n;
+  const signupCount = async (ip: string) =>
+    (await env.DB.prepare("SELECT count FROM auth_throttle WHERE key = ?").bind(`signup:${ip}`).first<{ count: number }>())?.count ?? 0;
+  const expectRefused = async (r: Response) => {
+    expect(r.status).toBe(429);
+    expect(r.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(hasSession(r)).toBe(false);
+    expect(r.headers.getSetCookie()).toEqual(["th_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"]);
+    const text = await r.text();
+    expect(text).toBe(TOO_MANY);
+    return text;
+  };
+
+  it("lets 5 new accounts in from one IP and refuses the 6th", async () => {
+    stubGoogle();
+    for (let i = 1; i <= 5; i++) {
+      const r = await google(`sub-${i}`, "203.0.113.7");
+      expect(r.status).toBe(302);
+      expect(hasSession(r)).toBe(true);
+    }
+    const sessionsBefore = (await sessionIds()).length;
+    const text = await expectRefused(await google("sub-6", "203.0.113.7"));
+    expect((await sessionIds()).length).toBe(sessionsBefore);
+    expect(text).not.toContain("203.0.113.7");
+    expect(await googleRows()).toBe(5);
+    expect(await env.DB.prepare("SELECT 1 FROM users WHERE provider_sub = 'sub-6'").first()).toBeNull();
+  });
+
+  it("still signs in an existing Google account when the IP is at its cap", async () => {
+    stubGoogle();
+    expect((await google("old-sub", "198.51.100.1")).status).toBe(302);
+    for (let i = 1; i <= 5; i++) expect((await google(`cap-${i}`, "203.0.113.8")).status).toBe(302);
+    await expectRefused(await google("cap-6", "203.0.113.8"));
+    const sessionsBefore = (await sessionIds()).length;
+    const r = await google("old-sub", "203.0.113.8");
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe("/#profile");
+    expect(hasSession(r)).toBe(true);
+    expect(await googleRows()).toBe(6);
+    expect((await sessionIds()).length).toBe(sessionsBefore + 1);
+  });
+
+  it("shares the signup:<ip> key with password sign-up; another IP is unaffected", async () => {
+    stubGoogle();
+    const ip = "203.0.113.9";
+    for (const name of ["pwone", "pwtwo", "pwthree"]) expect((await signup(name, ip)).status).toBe(200);
+    expect((await google("mix-1", ip)).status).toBe(302);
+    expect((await google("mix-2", ip)).status).toBe(302);
+    await expectRefused(await google("mix-3", ip));
+    expect((await signup("pwfour", ip)).status).toBe(429);
+    expect(await signupCount(ip)).toBe(5);
+    expect((await google("other-1", "192.0.2.50")).status).toBe(302);
+    expect((await signup("pwother", "192.0.2.50")).status).toBe(200);
+  });
+
+  it("doesn't count a returning Google account against the IP", async () => {
+    stubGoogle();
+    const ip = "203.0.113.10";
+    expect((await google("back-sub", ip)).status).toBe(302);
+    expect(await signupCount(ip)).toBe(1);
+    for (let i = 0; i < 3; i++) expect((await google("back-sub", ip)).status).toBe(302);
+    expect(await signupCount(ip)).toBe(1);
+    expect(await googleRows()).toBe(1);
+  });
+
+  it("counts a new account with no cf-connecting-ip header against signup:local", async () => {
+    stubGoogle();
+    const r = await google("no-ip-sub", null);
+    expect(r.status).toBe(302);
+    expect(hasSession(r)).toBe(true);
+    expect(await signupCount("local")).toBe(1);
   });
 });
 
