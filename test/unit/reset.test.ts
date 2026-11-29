@@ -209,6 +209,7 @@ describe("signing out checks the origin", () => {
   for (const [label, headers] of [
     ["no origin header", { cookie: `th_session=${RAW}` }],
     ["another site's origin", { origin: "https://example.test", cookie: `th_session=${RAW}` }],
+    ["the literal origin null", { origin: "null", cookie: `th_session=${RAW}` }],
   ] as const) {
     it(`refuses ${label}: 403, no set-cookie, and the session lives on`, async () => {
       await makeUser("u_h");
@@ -247,10 +248,11 @@ describe("new Google accounts are capped per connection", () => {
     if (to === "https://openidconnect.googleapis.com/v1/userinfo") return reply({ sub: nextSub, name: `Name ${nextSub}`, email_verified: false });
     throw new Error(`Unexpected request to ${to}`);
   });
-  const google = (sub: string, ip: string) => {
+  /** Google's callback for this sub; with ip null, no cf-connecting-ip header is sent. */
+  const google = (sub: string, ip: string | null) => {
     nextSub = sub;
     return worker.fetch!(new Request(`${ORIGIN}/auth/google/callback?code=c&state=st`, {
-      headers: { cookie: "th_oauth=st|/#profile", "cf-connecting-ip": ip },
+      headers: { cookie: "th_oauth=st|/#profile", ...(ip === null ? {} : { "cf-connecting-ip": ip }) },
     }) as never, genv, {} as ExecutionContext);
   };
   const signup = (username: string, ip: string) =>
@@ -280,7 +282,9 @@ describe("new Google accounts are capped per connection", () => {
       expect(r.status).toBe(302);
       expect(hasSession(r)).toBe(true);
     }
+    const sessionsBefore = (await sessionIds()).length;
     const text = await expectRefused(await google("sub-6", "203.0.113.7"));
+    expect((await sessionIds()).length).toBe(sessionsBefore);
     expect(text).not.toContain("203.0.113.7");
     expect(await googleRows()).toBe(5);
     expect(await env.DB.prepare("SELECT 1 FROM users WHERE provider_sub = 'sub-6'").first()).toBeNull();
@@ -321,6 +325,14 @@ describe("new Google accounts are capped per connection", () => {
     for (let i = 0; i < 3; i++) expect((await google("back-sub", ip)).status).toBe(302);
     expect(await signupCount(ip)).toBe(1);
     expect(await googleRows()).toBe(1);
+  });
+
+  it("counts a new account with no cf-connecting-ip header against signup:local", async () => {
+    stubGoogle();
+    const r = await google("no-ip-sub", null);
+    expect(r.status).toBe(302);
+    expect(hasSession(r)).toBe(true);
+    expect(await signupCount("local")).toBe(1);
   });
 });
 
