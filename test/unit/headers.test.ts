@@ -467,3 +467,49 @@ describe("likes on the feed and the story page", () => {
     }
   });
 });
+
+// Issue #107: the feed, story page and profile no longer name the last reader who chatted in a story's room
+describe("the public story feed carries no reader names", () => {
+  type RoomStory = { id: string; room: unknown; comments?: unknown; likes?: unknown; author: { name: string } | null };
+  async function seed() {
+    await makeUser("u_reader", { name: "Reader Privatename" });
+    await makeUser("u_writer", { provider: "newsroom", name: "Writer Person" });
+    await makeStory("pf-a", {}, { author_id: "u_writer" });
+    await makeStory("pf-b");
+    await env.DB.prepare("INSERT INTO room_stats (story_id, message_count, here_now, last_message_at, last_author_id, updated_at) VALUES ('pf-a', 3, 2, ?, 'u_reader', ?)")
+      .bind(Date.now(), Date.now()).run();
+  }
+  /** The raw text of a 200 answer, after checking it names no reader and has no lastAuthor field. */
+  async function text(path: string) {
+    const r = await call(env, `${ORIGIN}${path}`, {});
+    expect(r.status, path).toBe(200);
+    const body = await r.text();
+    expect(body, path).not.toContain("Reader Privatename");
+    expect(body, path).not.toContain("lastAuthor");
+    return body;
+  }
+  it("gives the feed each room's counts only", async () => {
+    await seed();
+    const { stories } = JSON.parse(await text("/api/stories")) as { stories: RoomStory[] };
+    const byId = Object.fromEntries(stories.map(s => [s.id, s]));
+    expect(byId["pf-a"].room).toEqual({ messages: 3, here: 2 });
+    expect(byId["pf-b"].room).toEqual({ messages: 0, here: 0 });
+    expect(byId["pf-a"]).toHaveProperty("comments");
+    expect(byId["pf-a"]).toHaveProperty("likes");
+  });
+  it("gives the story page the same", async () => {
+    await seed();
+    const { story } = JSON.parse(await text("/api/stories/pf-a")) as { story: RoomStory };
+    expect(story.room).toEqual({ messages: 3, here: 2 });
+    expect(story).toHaveProperty("comments");
+    expect(story).toHaveProperty("likes");
+  });
+  it("still lists the writer's stories on their profile, with counts only", async () => {
+    await seed();
+    const { stories } = JSON.parse(await text("/api/users/u_writer")) as { stories: RoomStory[] };
+    expect(stories.map(s => s.id)).toEqual(["pf-a"]);
+    expect(stories[0].author?.name).toBe("Writer Person");
+    expect(stories[0].room).toEqual({ messages: 3, here: 2 });
+    expect(stories[0]).toHaveProperty("comments");
+  });
+});
