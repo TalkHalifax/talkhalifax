@@ -134,17 +134,35 @@ const SEED_API = [
   `INSERT INTO story_likes (story_id, user_id, created_at) VALUES ('e2e-api-archived', 'u_e2e_other', ${T});`,
 ].join(" ");
 // #130: Home's Latest cards and the like heart in the browser. A settled story with a two-line headline (157 characters,
-// ASCII, no quotes: q() doesn't escape them), the oldest of the three, so Latest reads e2e-article, e2e-api-archived,
-// e2e-long; and a reader of its own for the signed-in heart, so the browser never touches the API checks' accounts.
+// ASCII, no quotes: q() doesn't escape them), the oldest in Latest, so it comes last (see LATEST_IDS below); and a
+// reader of its own for the signed-in heart, so the browser never touches the API checks' accounts.
 const LONG = "A long settled story about how the council voted on harbour ferry fares, bus routes, snow clearing budgets and new bike lanes across the whole Halifax region";
 const SEED_LATEST = [
   apiStory("e2e-long", "archived", LONG, twoDaysBefore),
   apiUser("u_e2e_liker", "password", "e2e_liker", "E2E Liker", "member"),
   apiSession("s_e2e_liker", "u_e2e_liker", T + 864e5),
 ].join(" ");
+// #137: Latest mixes settled articles and published notices, newest change first. Four City Hall notices, none urgent and
+// none at `now`, so the "Right now" rail (the three notices at `now` fill it), the alert bar, the LIVE count and Articles
+// don't change. On Notices, e2e-notice-updated is current (City, info); e2e-notice-ended ("ended") and
+// e2e-notice-superseded (superseded_by) are resolved, so under Earlier. The draft never leaves the database.
+const hoursBefore = h => new Date(Date.parse(now) - h * 36e5).toISOString().replace(/\.\d+Z$/, "Z");
+const mixedNotice = (id, stage, headline, at, { updated = null, version = 1, supersededBy = null } = {}) => `INSERT INTO stories (id, kind, section, area, headline, dek, facts, body, means, source_url, published_at, updated_at, last_newsroom_update, version, stage, developing_since, superseded_by)
+  VALUES (${[id, "notice", "City Hall", "Halifax", headline, "A dek", "[]", '["A sentence."]', "[]", "https://www.halifax.ca/", at, updated ?? at].map(q).join(", ")}, ${updated ? q(updated) : "NULL"}, ${version}, ${q(stage)}, ${q(at)}, ${supersededBy ? q(supersededBy) : "NULL"});`;
+const SEED_MIXED = [
+  mixedNotice("e2e-notice-ended", "archived", "An ended notice about a park", hoursBefore(36)),
+  mixedNotice("e2e-notice-updated", "developing", "A notice with an update", hoursBefore(72), { updated: hoursBefore(12), version: 2 }),
+  mixedNotice("e2e-notice-draft", "draft", "A draft notice", now),
+  mixedNotice("e2e-notice-superseded", "archived", "A notice that was replaced", hoursBefore(6), { supersededBy: "e2e-notice" }),
+].join(" ");
+// Latest, exactly, in order: the five at `now` by id, then the updated notice (12 h ago), e2e-api-archived (a day),
+// the ended notice (36 h) and e2e-long (two days). Never drafts, developing articles or the superseded notice.
+const LATEST_IDS = ["e2e-article", "e2e-notice", "hw-e2e-boil", "hw-e2e-changed", "hw-e2e-shutoff", "e2e-notice-updated", "e2e-api-archived", "e2e-notice-ended", "e2e-long"];
+// The types a notice row's pill starts with, as public/views/notices.js has them
+const N_TYPES = ["Emergency", "Police", "Roads", "Water", "Transit", "Winter", "Weather", "City"];
 // This run's marker: a user only this run's data has, so the Worker on the port can be checked as ours. A user, not a
-// story, since some checks count stories exactly: Developing pins exactly three, and Latest has exactly three cards
-// (the #62 T2 Latest checks, the offline check, and the equal-height checks).
+// story, since some checks count stories exactly: Developing pins exactly three, and Latest has exactly LATEST_IDS.length
+// cards (the #62 T2 Latest checks, the offline check, and the equal-height checks).
 const SEED_RUN = apiUser(RUN_USER, "password", `e2e_run_${RUN}`, "E2E Run", "member");
 
 function browserPath() {
@@ -172,7 +190,7 @@ await checkSwPush(ok);
 
 rmSync(DATA, { recursive: true, force: true });
 npx([...WRANGLER, "d1", "migrations", "apply", "talkhalifax-test", "--local", "--persist-to", DATA]);
-writeFileSync(`${DATA}/seed.sql`, `${SEED} ${SEED_WATER} ${SEED_LAYOUT} ${SEED_WEATHER} ${SEED_ALERTS} ${SEED_API} ${SEED_LATEST} ${SEED_RUN}`);
+writeFileSync(`${DATA}/seed.sql`, `${SEED} ${SEED_WATER} ${SEED_LAYOUT} ${SEED_WEATHER} ${SEED_ALERTS} ${SEED_API} ${SEED_LATEST} ${SEED_MIXED} ${SEED_RUN}`);
 npx([...WRANGLER, "d1", "execute", "talkhalifax-test", "--local", "--persist-to", DATA, "--file", `${DATA}/seed.sql`]);
 
 // Both ports again, just before the Worker starts, since something may have taken them meanwhile. E2E_PORT taken: stop.
@@ -279,7 +297,7 @@ try {
     };
     return { heights: [...document.querySelectorAll("#feed .latest-card")].map(c => c.offsetHeight), short: lines("e2e-article"), long: lines("e2e-long") };
   });
-  const sameHeights = h => h.heights.length === 3 && h.heights.every(x => x > 0 && x === h.heights[0]) && h.short === 1 && h.long >= 2;
+  const sameHeights = h => h.heights.length === LATEST_IDS.length &&h.heights.every(x => x > 0 && x === h.heights[0]) && h.short === 1 && h.long >= 2;
   const heightsText = h => `heights ${h.heights.join("/")}; lines ${h.short} and ${h.long}`;
   // #130: a story's likes as the server has them ({ count, mine }, or null), signed out or with a session. Plain requests,
   // like the API block's call(), which is defined further down.
@@ -566,7 +584,7 @@ try {
       // #62 T2, filled by build 3: Home fills and shows its Developing pins, its Latest feed and its "Right now" rail
       await p.waitForSelector('#pins [data-article="e2e-developing"]', { timeout: 5000 }).catch(() => {});
       await p.waitForFunction(() => document.querySelectorAll("#railBody h3").length === 3, { timeout: 10000 }).catch(() => {});
-      await p.waitForFunction(() => document.querySelectorAll("#feed .latest-card").length === 3, { timeout: 10000 }).catch(() => {});
+      await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
       const home = await p.evaluate(() => {
         const shown = id => { const el = document.getElementById(id); return !!el && el.hidden === false && el.getBoundingClientRect().height > 0; };
         const stamped = el => { const t = el.querySelector("time.stamp[datetime]"); return !!t && Number.isFinite(Date.parse(t.getAttribute("datetime"))); };
@@ -596,9 +614,20 @@ try {
             return !!t && Number.isFinite(Date.parse(t.getAttribute("datetime"))) && /^(Published|Updated) \S/.test(t.textContent.trim());
           }),
           stampTexts: lcs.map(c => c.querySelector(".lc-stamp")?.textContent.trim() ?? ""),
-          cardPills: document.querySelectorAll("#feed .latest-card .pill").length,
+          // #137: Latest holds notices too; only article cards have no pill, and only they have a heart and a count
+          kinds: lcs.map(c => c.dataset.kind ?? ""),
+          articleCards: lcs.filter(c => c.dataset.kind === "article").length,
+          cardPills: document.querySelectorAll('#feed .latest-card[data-kind="article"] .pill').length,
+          // A notice row: one type pill, its one [data-article] the headline button, no heart and no comment count
+          noticeRows: lcs.filter(c => c.dataset.kind === "notice").map(c => {
+            const arts = c.querySelectorAll("[data-article]"), open = c.querySelector(":scope > button.lc-open");
+            const pills = c.querySelectorAll(".lc-counts .pill");
+            return { id: open?.dataset.article ?? "", pills: pills.length, pill: pills[0]?.textContent.trim() ?? "",
+              title: open?.querySelector(".tt")?.textContent.trim() ?? "", opens: arts.length === 1 && arts[0] === open,
+              likes: c.querySelectorAll(".like").length, cmts: c.querySelectorAll(".cmts").length };
+          }),
           // The story opens only from the headline button; the heart carries the same story id as data-like, never data-article
-          cardWiring: lcs.length > 0 && lcs.every(c => {
+          cardWiring: lcs.some(c => c.dataset.kind === "article") && lcs.filter(c => c.dataset.kind === "article").every(c => {
             const arts = c.querySelectorAll("[data-article]"), open = c.querySelector(":scope > button.lc-open");
             const likes = c.querySelectorAll(".lc-counts .like[data-like]"), id = open?.dataset.article;
             return arts.length === 1 && arts[0] === open && !!id && likes.length === 1 && likes[0].dataset.like === id
@@ -625,10 +654,23 @@ try {
       ok(home.pinCards >= 1 && home.pinFt, `${label}: every pin has a timestamp and a message count`, `${home.pinCards} pins`);
       ok(home.pinCards >= 1 && home.pinViewers, `${label}: every pin has a viewer count`, `${home.pinCards} pins`);
       ok(home.feedKids >= 1 && home.feedCardsOnly && home.feedRows === 0 && home.feedCards === 0, `${label}: Latest is Latest cards only, no feed rows or cards`, `${home.feedKids} children, ${home.feedRows} rows, ${home.feedCards} cards`);
-      ok(JSON.stringify(home.cardIds) === JSON.stringify(["e2e-article", "e2e-api-archived", "e2e-long"]), `${label}: Latest lists the settled stories newest first`, home.cardIds.join(", "));
+      ok(JSON.stringify(home.cardIds) === JSON.stringify(LATEST_IDS), `${label}: Latest mixes settled articles and notices, newest change first, ties by id`, home.cardIds.join(", "));
+      const at = id => home.cardIds.indexOf(id);
+      ok(at("e2e-notice") >= 0 && at("e2e-api-archived") >= 0 && at("e2e-notice") < at("e2e-api-archived"), `${label}: a notice published after an article sits above it in Latest`, home.cardIds.join(", "));
+      const updStamp = home.stampTexts[at("e2e-notice-updated")] ?? "";
+      ok(at("e2e-notice-updated") >= 0 && at("e2e-notice-updated") < at("e2e-api-archived") && updStamp.startsWith("Updated "), `${label}: an older notice updated since moves up in Latest, its stamp reading Updated`, `${home.cardIds.join(", ")}; ${updStamp}`);
+      const never = ["e2e-notice-draft", "e2e-developing", "e2e-new", "e2e-old"].filter(id => at(id) >= 0);
+      ok(at("e2e-notice-ended") >= 0 && !never.length, `${label}: ended notices show in Latest; drafts and developing articles never do`, never.length ? `in Latest: ${never.join(", ")}` : home.cardIds.join(", "));
+      ok(at("e2e-notice-superseded") === -1, `${label}: a superseded notice stays out of Latest`, home.cardIds.join(", "));
       ok(home.cardStamps, `${label}: each Latest card reads Published or Updated, with a timestamp`, home.stampTexts.join(" | "));
-      ok(home.cardWiring, `${label}: each Latest card opens only from its headline, with a heart for its story and a comment count`, `${home.cardIds.length} cards`);
-      ok(home.cardPills === 0, `${label}: no Latest card has a pill`, `${home.cardPills} pills`);
+      ok(home.cardWiring, `${label}: each Latest article card opens only from its headline, with a heart for its story and a comment count`, `${home.articleCards} article cards of ${home.cardIds.length}`);
+      ok(home.cardPills === 0, `${label}: no Latest article card has a pill`, `${home.cardPills} pills`);
+      // #137: kinds as the seed has them; notice rows carry a type pill and the headline, with no heart and no count
+      const wantKinds = LATEST_IDS.map(id => id.startsWith("hw-") || id.startsWith("e2e-notice") ? "notice" : "article");
+      ok(JSON.stringify(home.kinds) === JSON.stringify(wantKinds), `${label}: each Latest card says whether it is an article or a notice`, home.kinds.join(", "));
+      const badRows = home.noticeRows.filter(r => !(r.pills === 1 && N_TYPES.some(t => r.pill === t || r.pill.startsWith(`${t} · `)) && r.title !== "" && r.opens && r.likes === 0 && r.cmts === 0));
+      const boilPill = home.noticeRows.find(r => r.id === "hw-e2e-boil")?.pill ?? "";
+      ok(home.noticeRows.length === wantKinds.filter(k => k === "notice").length && !badRows.length && boilPill === "Water", `${label}: each Latest notice row has a type pill and its headline, with no heart and no count`, badRows.length ? JSON.stringify(badRows) : `${home.noticeRows.length} notice rows; hw-e2e-boil reads ${boilPill}`);
       ok(home.stampFonts.length > 0 && home.stampFonts.every(f => f === home.bodyFont && !/JetBrains Mono|monospace/i.test(f)), `${label}: the Latest stamp is in the body font, not mono`, [...new Set(home.stampFonts)].join(" | ") || "no stamps");
       ok(home.firstTitle === "A story that has settled", `${label}: the first Latest card is the settled story`, home.firstTitle);
       ok(home.railHeads === JSON.stringify(["Weather", "Weather watches and statements", "Notices"]), `${label}: the Right now heads are Weather, watches and statements, then Notices`, home.railHeads);
@@ -673,6 +715,9 @@ try {
       });
       ok(JSON.stringify([...noRepeat.ids].sort()) === JSON.stringify(["e2e-notice", "hw-e2e-changed", "hw-e2e-shutoff"]) && noRepeat.hrefs, `${label}: the rail shows the notices the alert bar doesn't hold`, noRepeat.ids.join(", "));
       ok(noRepeat.bar.includes("hw-e2e-boil") && noRepeat.ids.length > 0 && noRepeat.ids.every(id => !noRepeat.bar.includes(id)), `${label}: no notice in the rail is also in the alert bar`, `rail ${noRepeat.ids.join(", ")}; bar ${noRepeat.bar.join(", ")}`);
+      // #137: Latest doesn't leave out what the bar holds: the urgent boil-water advisory is in both
+      const both = await p.evaluate(() => ({ bar: !!document.querySelector('#abars [data-article="hw-e2e-boil"]'), feed: !!document.querySelector('#feed [data-article="hw-e2e-boil"]') }));
+      ok(both.bar && both.feed, `${label}: an urgent notice can be in both the alert bar and Latest`, JSON.stringify(both));
 
       // A Latest card opens its story, the way readers get there
       {
@@ -687,6 +732,27 @@ try {
         const hash = await f.evaluate(() => location.hash);
         ok(hash === "#article-e2e-article" && await heading(f, "A story that has settled") === "A story that has settled" && await view(f) === "article", `${label}: clicking a Latest card opens its story`, `${hash} ${await view(f)}`);
         await f.close();
+      }
+
+      // #137: a Latest notice row opens the notice, the same way
+      {
+        const f = await open("home");
+        await f.waitForSelector('#feed [data-article="e2e-notice"]', { timeout: 5000 }).catch(() => {});
+        const why = await tryClick(f, '#feed [data-article="e2e-notice"]');
+        if (!why) await f.waitForFunction(() => location.hash === "#article-e2e-notice" && document.querySelector("#article h1")?.innerText === "A notice about a road", { timeout: 10000 }).catch(() => {});
+        const hash = await f.evaluate(() => location.hash);
+        const h = await heading(f, "A notice about a road"), got = await view(f);
+        ok(!why && hash === "#article-e2e-notice" && h === "A notice about a road" && got === "article", `${label}: clicking a Latest notice row opens the notice`, why || `${hash} ${got} ${h}`);
+        await f.close();
+      }
+
+      // #137: a superseded notice, left out of Latest, is still on Notices, under Earlier
+      {
+        const n = await open("notices");
+        await n.waitForSelector('#nEarlier [data-article="e2e-notice-superseded"]', { timeout: 10000 }).catch(() => {});
+        const got = await n.evaluate(() => ({ earlier: !!document.querySelector('#nEarlier [data-article="e2e-notice-superseded"]'), anywhere: !!document.querySelector('#notices [data-article="e2e-notice-superseded"]') }));
+        ok(got.earlier && got.anywhere, `${label}: a superseded notice is still on Notices, under Earlier`, JSON.stringify(got));
+        await n.close();
       }
 
       // All notices, at the foot of the rail, opens Notices. Below 1024px the rail is the Notices tab's panel, so choose it
@@ -768,7 +834,7 @@ try {
         cards: document.querySelectorAll("#feed .latest-card").length,
       }));
       ok(off.viewers.length >= 1 && off.viewers.every(t => t.includes("last seen")), `${label}: offline, every viewer count reads last seen`, off.viewers.join(" | "));
-      ok(off.rail && off.cards === 3, `${label}: offline, Home keeps its rail and its Latest cards`, `rail ${off.rail ? "shown" : "hidden"}, ${off.cards} cards`);
+      ok(off.rail && off.cards === LATEST_IDS.length,`${label}: offline, Home keeps its rail and its Latest cards`, `rail ${off.rail ? "shown" : "hidden"}, ${off.cards} cards`);
       await p.setOfflineMode(false);
       await p.evaluate(() => window.dispatchEvent(new Event("online")));
       await p.waitForFunction(() => ![...document.querySelectorAll("#pins .viewers")].some(e => e.textContent.includes("last seen")), { timeout: 5000 }).catch(() => {});
@@ -780,7 +846,7 @@ try {
     // #130: every Latest card is the same height, whether its headline takes one line (e2e-article) or two (e2e-long)
     {
       const p = await open("home");
-      await p.waitForFunction(() => document.querySelectorAll("#feed .latest-card").length === 3, { timeout: 10000 }).catch(() => {});
+      await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
       await p.evaluate(() => document.fonts.ready.then(() => true));
       const h = await latestHeights(p);
       ok(sameHeights(h), `${label}: every Latest card is the same height, 1-line and 2-line headlines alike`, heightsText(h));
@@ -790,7 +856,7 @@ try {
     // #130: signed out, a Latest heart shows the sign-in note and calls no API, and never opens the story
     {
       const p = await open("home");
-      await p.waitForFunction(() => document.querySelectorAll("#feed .latest-card").length === 3, { timeout: 10000 }).catch(() => {});
+      await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
       // Until /api/me has answered, the app doesn't know it's signed out and a tap sends the like (the 401 shows the note).
       // loadMe sets S.me and then calls renderMeButton, which turns #meBtn from index.html's "Your profile" to "Sign in"
       // when no one is signed in: so "Sign in" means S.me is settled as signed out, and the tap must send nothing.
@@ -987,6 +1053,44 @@ try {
       await p.close();
     }
 
+    // #137: Home's empty states with the mixed feed, and a notice headline kept as text. One evaluate takes the page's own
+    // S and renderHome (the same modules index.html loaded from /app.js), swaps in only the notices, then nothing, then one
+    // notice headlined <b>x</b>, rendering and reading after each, and always puts the real stories back. Synchronous after
+    // the imports, so the 20 s refresh can't land in between.
+    {
+      const p = await open("home");
+      await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
+      const st = await p.evaluate(async () => {
+        try {
+          const [{ S }, { renderHome }] = await Promise.all([import(`${location.origin}/app.js`), import(`${location.origin}/views/home.js`)]);
+          const real = S.stories;
+          if (!Array.isArray(real)) return { why: "S.stories isn't loaded" };
+          const shown = id => { const el = document.getElementById(id); return !!el && el.hidden === false && el.getBoundingClientRect().height > 0; };
+          const read = () => ({ pins: shown("pinsSec"), feed: shown("feedSec"), msg: document.querySelector("#pins .msg")?.textContent.trim() ?? "",
+            kinds: [...document.querySelectorAll("#feed .latest-card")].map(c => c.dataset.kind ?? "") });
+          const notices = real.filter(x => x.kind === "notice");
+          const out = { notices: notices.length };
+          try {
+            S.stories = notices; renderHome(); out.onlyNotices = read();
+            S.stories = []; renderHome(); out.neither = read();
+            S.stories = [{ ...notices[0], id: "e2e-probe-escape", headline: "<b>x</b>", stage: "developing", supersededBy: null }]; renderHome();
+            const tt = document.querySelector('#feed .lc-open[data-article="e2e-probe-escape"] .tt');
+            out.escaped = { found: !!tt, text: tt?.textContent ?? "", bold: document.querySelectorAll("#feed .tt b").length };
+          } finally {
+            S.stories = real; renderHome();
+          }
+          out.back = document.querySelectorAll("#feed .latest-card").length;
+          return out;
+        } catch (e) { return { why: String(e?.message ?? e) }; }
+      });
+      const o = st.onlyNotices, z = st.neither, x = st.escaped;
+      ok(!st.why && st.notices > 0 && o && !o.pins && o.feed && o.kinds.length > 0 && o.kinds.every(k => k === "notice"), `${label}: with only notices and nothing developing, Home shows Latest and hides Developing`, st.why || JSON.stringify(o));
+      ok(!st.why && z && z.pins && !z.feed && z.msg.startsWith("Nothing developing right now"), `${label}: with nothing at all, Developing says Nothing developing right now and Latest is hidden`, st.why || JSON.stringify(z));
+      ok(!st.why && x && x.found && x.text === "<b>x</b>" && x.bold === 0, `${label}: a notice headline in Latest is shown as text, never as markup`, st.why || JSON.stringify(x));
+      ok(!st.why && st.back === LATEST_IDS.length, `${label}: and Home's Latest comes back whole with the real stories`, st.why || `${st.back} cards`);
+      await p.close();
+    }
+
     // #62 T5, #64: on a phone, under Notices, the "Right now" rail takes the main column's place; on desktop with no rail the main column takes the whole grid, 1200px at most
     {
       const p = await open("home");
@@ -1169,7 +1273,7 @@ try {
     // #130: every Latest card is the same height at 760px and 1024px too, as at 375px and 1280px in the loop above
     for (const w of [760, 1024]) {
       const p = await openAt(w, "home");
-      await p.waitForFunction(() => document.querySelectorAll("#feed .latest-card").length === 3, { timeout: 10000 }).catch(() => {});
+      await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
       await p.evaluate(() => document.fonts.ready.then(() => true));
       const h = await latestHeights(p);
       ok(sameHeights(h), `${w}: every Latest card is the same height, 1-line and 2-line headlines alike`, heightsText(h));
