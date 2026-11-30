@@ -237,7 +237,8 @@ function wireTabs() {
 
 const EMPTY_ALL = '<div class="msg">Nothing developing right now. New stories appear here as the newsroom publishes them, and settled ones are in <a href="#articles" data-go="articles">Articles</a>.</div>';
 
-/** Home is the developing stories pinned first, then the settled articles as a feed, each the most recently updated first. */
+/** Home is the developing stories pinned first, then Latest: the settled articles and the published notices together
+ *  as one feed, each the most recently updated first. */
 function renderHome() {
   wireTabs(); applyTab(false);
   renderBanners(); // the alert bar, and the "Right now" column with it
@@ -259,7 +260,13 @@ function renderHome() {
   const newest = (a, b) => updated(b) - updated(a);
   const arts = S.stories.filter(x => x.kind === "article");
   const pins = arts.filter(x => x.stage === "developing").sort(newest);
-  const feed = arts.filter(x => x.stage === "archived").sort(newest).slice(0, FEED_MAX);
+  // Latest: settled articles and published notices together, one order for both kinds (never by type or severity):
+  // the most recently changed first, then the later published, then the smaller id
+  const inLatest = x => (x.kind === "article" && x.stage === "archived")
+    || (x.kind === "notice" && (x.stage === "developing" || x.stage === "archived"));
+  const latestOrder = (a, b) => updated(b) - updated(a) || t(b.publishedAt) - t(a.publishedAt)
+    || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const feed = S.stories.filter(inLatest).sort(latestOrder).slice(0, FEED_MAX);
   const kicker = x => (x.area || x.section ? `<span class="k">${esc(x.area || x.section)}</span>` : "");
   const head = x => `${kicker(x)}
       <span class="tt">${esc(x.headline)}</span>
@@ -287,12 +294,16 @@ function renderHome() {
       ${note}
       <span class="ft"><span class="ft-start"><time class="stamp${recentUpdate ? " upd" : ""}"${dt(stampAt(x))}>${esc(stamp(x))}</time> ${messages(r)}</span>${viewers}</span></button>`;
   }).join("");
-  // A Latest card: the story opens from .lc-open only, so the heart beside it never opens the story.
+  // A Latest row's right-hand side: an article's heart and comment count, a notice's type and status.
   // Site's likeButton builds the heart (and escapes the id).
-  const rows = feed.map(x => {
+  const counts = x => {
+    if (x.kind === "notice") return `<span class="pill">${esc(noticeLabel(x))}</span>`;
     const cmts = count(x.comments?.count);
-    return `<div class="latest-card"><button type="button" class="lc-open" data-article="${esc(x.id)}"><span class="tt">${esc(x.headline)}</span></button><time class="lc-stamp"${dt(stampAt(x))}>${esc(stamp(x))}</time><span class="lc-counts">${likeButton(x)}<span class="cmts" role="img" aria-label="${esc(plural(cmts, "comment", "comments"))}">${BUBBLE_SVG}<b>${esc(cmts)}</b></span></span></div>`;
-  }).join("");
+    return `${likeButton(x)}<span class="cmts" role="img" aria-label="${esc(plural(cmts, "comment", "comments"))}">${BUBBLE_SVG}<b>${esc(cmts)}</b></span>`;
+  };
+  // A Latest card, article or notice: it opens from .lc-open only, so the heart beside it never opens the story
+  const latestCard = x => `<div class="latest-card" data-kind="${x.kind === "notice" ? "notice" : "article"}"><button type="button" class="lc-open" data-article="${esc(x.id)}"><span class="tt">${esc(x.headline)}</span></button><time class="lc-stamp"${dt(stampAt(x))}>${esc(stamp(x))}</time><span class="lc-counts">${counts(x)}</span></div>`;
+  const rows = feed.map(latestCard).join("");
 
   if (pins.length || !feed.length) {
     pinsSec.hidden = false; pinsCount.textContent = pins.length ? String(pins.length) : ""; setCards(pinsBox, pinCards || EMPTY_ALL);
