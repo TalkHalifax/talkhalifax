@@ -297,7 +297,7 @@ try {
     };
     return { heights: [...document.querySelectorAll("#feed .latest-card")].map(c => c.offsetHeight), short: lines("e2e-article"), long: lines("e2e-long") };
   });
-  const sameHeights = h => h.heights.length === LATEST_IDS.length &&h.heights.every(x => x > 0 && x === h.heights[0]) && h.short === 1 && h.long >= 2;
+  const sameHeights = h => h.heights.length === LATEST_IDS.length && h.heights.every(x => x > 0 && x === h.heights[0]) && h.short === 1 && h.long >= 2;
   const heightsText = h => `heights ${h.heights.join("/")}; lines ${h.short} and ${h.long}`;
   // #130: a story's likes as the server has them ({ count, mine }, or null), signed out or with a session. Plain requests,
   // like the API block's call(), which is defined further down.
@@ -664,7 +664,7 @@ try {
       ok(at("e2e-notice-superseded") === -1, `${label}: a superseded notice stays out of Latest`, home.cardIds.join(", "));
       ok(home.cardStamps, `${label}: each Latest card reads Published or Updated, with a timestamp`, home.stampTexts.join(" | "));
       ok(home.cardWiring, `${label}: each Latest article card opens only from its headline, with a heart for its story and a comment count`, `${home.articleCards} article cards of ${home.cardIds.length}`);
-      ok(home.cardPills === 0, `${label}: no Latest article card has a pill`, `${home.cardPills} pills`);
+      ok(home.articleCards >= 1 && home.cardPills === 0,`${label}: no Latest article card has a pill`, `${home.cardPills} pills`);
       // #137: kinds as the seed has them; notice rows carry a type pill and the headline, with no heart and no count
       const wantKinds = LATEST_IDS.map(id => id.startsWith("hw-") || id.startsWith("e2e-notice") ? "notice" : "article");
       ok(JSON.stringify(home.kinds) === JSON.stringify(wantKinds), `${label}: each Latest card says whether it is an article or a notice`, home.kinds.join(", "));
@@ -834,7 +834,7 @@ try {
         cards: document.querySelectorAll("#feed .latest-card").length,
       }));
       ok(off.viewers.length >= 1 && off.viewers.every(t => t.includes("last seen")), `${label}: offline, every viewer count reads last seen`, off.viewers.join(" | "));
-      ok(off.rail && off.cards === LATEST_IDS.length,`${label}: offline, Home keeps its rail and its Latest cards`, `rail ${off.rail ? "shown" : "hidden"}, ${off.cards} cards`);
+      ok(off.rail && off.cards === LATEST_IDS.length, `${label}: offline, Home keeps its rail and its Latest cards`, `rail ${off.rail ? "shown" : "hidden"}, ${off.cards} cards`);
       await p.setOfflineMode(false);
       await p.evaluate(() => window.dispatchEvent(new Event("online")));
       await p.waitForFunction(() => ![...document.querySelectorAll("#pins .viewers")].some(e => e.textContent.includes("last seen")), { timeout: 5000 }).catch(() => {});
