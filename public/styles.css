@@ -102,11 +102,10 @@ header .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-cont
    Regions sit 36px apart, counting only the ones showing, so a hidden region never pushes the next one down. */
 .home-grid { max-width: var(--page-max); margin-inline: auto; }
 .home-main > :not([hidden]) ~ :not([hidden]) { margin-top: 36px; }
-.home-rail { margin-top: 36px; }
 @media (min-width: 1024px) {
   .home-grid { display: flex; align-items: flex-start; gap: 32px; }
   .home-main { flex: 1 1 0; min-width: 0; }
-  .home-rail { flex: 0 0 320px; min-width: 0; margin-top: 0; }
+  .home-rail { flex: 0 0 320px; min-width: 0; }
 }
 .sec-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 12px; }
 .sec-head h2 { margin: 0; font-family: var(--f-body); font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-muted); }
