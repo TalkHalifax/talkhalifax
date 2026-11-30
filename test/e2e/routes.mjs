@@ -155,9 +155,12 @@ const SEED_MIXED = [
   mixedNotice("e2e-notice-draft", "draft", "A draft notice", now),
   mixedNotice("e2e-notice-superseded", "archived", "A notice that was replaced", hoursBefore(6), { supersededBy: "e2e-notice" }),
 ].join(" ");
-// Latest, exactly, in order: the five at `now` by id, then the updated notice (12 h ago), e2e-api-archived (a day),
-// the ended notice (36 h) and e2e-long (two days). Never drafts, developing articles or the superseded notice.
-const LATEST_IDS = ["e2e-article", "e2e-notice", "hw-e2e-boil", "hw-e2e-changed", "hw-e2e-shutoff", "e2e-notice-updated", "e2e-api-archived", "e2e-notice-ended", "e2e-long"];
+// Latest, exactly, in order: e2e-article (at `now`), then the updated notice (12 h ago), e2e-api-archived (a day),
+// the ended notice (36 h) and e2e-long (two days). Never drafts, developing articles or the superseded notice, and
+// (#139) never a Water or Roads notice: hw-e2e-boil, hw-e2e-shutoff and hw-e2e-changed are Water, e2e-notice is Roads.
+const LATEST_IDS = ["e2e-article", "e2e-notice-updated", "e2e-api-archived", "e2e-notice-ended", "e2e-long"];
+// #139: the seeded notices Latest leaves out by type, each still listed on Notices
+const LATEST_SKIPPED = ["hw-e2e-boil", "hw-e2e-shutoff", "hw-e2e-changed", "e2e-notice"];
 // The types a notice row's pill starts with, as public/views/notices.js has them
 const N_TYPES = ["Emergency", "Police", "Roads", "Water", "Transit", "Winter", "Weather", "City"];
 // This run's marker: a user only this run's data has, so the Worker on the port can be checked as ours. A user, not a
@@ -654,9 +657,12 @@ try {
       ok(home.pinCards >= 1 && home.pinFt, `${label}: every pin has a timestamp and a message count`, `${home.pinCards} pins`);
       ok(home.pinCards >= 1 && home.pinViewers, `${label}: every pin has a viewer count`, `${home.pinCards} pins`);
       ok(home.feedKids >= 1 && home.feedCardsOnly && home.feedRows === 0 && home.feedCards === 0, `${label}: Latest is Latest cards only, no feed rows or cards`, `${home.feedKids} children, ${home.feedRows} rows, ${home.feedCards} cards`);
-      ok(JSON.stringify(home.cardIds) === JSON.stringify(LATEST_IDS), `${label}: Latest mixes settled articles and notices, newest change first, ties by id`, home.cardIds.join(", "));
+      ok(JSON.stringify(home.cardIds) === JSON.stringify(LATEST_IDS), `${label}: Latest mixes settled articles and notices, leaving out Water and Roads, newest change first`, home.cardIds.join(", "));
       const at = id => home.cardIds.indexOf(id);
-      ok(at("e2e-notice") >= 0 && at("e2e-api-archived") >= 0 && at("e2e-notice") < at("e2e-api-archived"), `${label}: a notice published after an article sits above it in Latest`, home.cardIds.join(", "));
+      // #139: e2e-notice (now Roads) is out of Latest; the ended notice (published 36 h ago, never changed) sits above
+      // e2e-long (published two days ago, never changed), so publication alone orders them
+      const pubStamp = id => home.stampTexts[at(id)] ?? "";
+      ok(at("e2e-notice-ended") >= 0 && at("e2e-long") >= 0 && at("e2e-notice-ended") < at("e2e-long") && pubStamp("e2e-notice-ended").startsWith("Published ") && pubStamp("e2e-long").startsWith("Published "), `${label}: a notice published after an article sits above it in Latest`, `${home.cardIds.join(", ")}; ${pubStamp("e2e-notice-ended")} | ${pubStamp("e2e-long")}`);
       const updStamp = home.stampTexts[at("e2e-notice-updated")] ?? "";
       ok(at("e2e-notice-updated") >= 0 && at("e2e-notice-updated") < at("e2e-api-archived") && updStamp.startsWith("Updated "), `${label}: an older notice updated since moves up in Latest, its stamp reading Updated`, `${home.cardIds.join(", ")}; ${updStamp}`);
       const never = ["e2e-notice-draft", "e2e-developing", "e2e-new", "e2e-old"].filter(id => at(id) >= 0);
@@ -669,8 +675,9 @@ try {
       const wantKinds = LATEST_IDS.map(id => id.startsWith("hw-") || id.startsWith("e2e-notice") ? "notice" : "article");
       ok(JSON.stringify(home.kinds) === JSON.stringify(wantKinds), `${label}: each Latest card says whether it is an article or a notice`, home.kinds.join(", "));
       const badRows = home.noticeRows.filter(r => !(r.pills === 1 && N_TYPES.some(t => r.pill === t || r.pill.startsWith(`${t} · `)) && r.title !== "" && r.opens && r.likes === 0 && r.cmts === 0));
-      const boilPill = home.noticeRows.find(r => r.id === "hw-e2e-boil")?.pill ?? "";
-      ok(home.noticeRows.length === wantKinds.filter(k => k === "notice").length && !badRows.length && boilPill === "Water", `${label}: each Latest notice row has a type pill and its headline, with no heart and no count`, badRows.length ? JSON.stringify(badRows) : `${home.noticeRows.length} notice rows; hw-e2e-boil reads ${boilPill}`);
+      // #139: e2e-notice-updated is a City Hall notice with no status label, so noticeType gives City and its pill reads City
+      const cityPill = home.noticeRows.find(r => r.id === "e2e-notice-updated")?.pill ?? "";
+      ok(home.noticeRows.length === wantKinds.filter(k => k === "notice").length && !badRows.length && cityPill === "City", `${label}: each Latest notice row has a type pill and its headline, with no heart and no count`, badRows.length ? JSON.stringify(badRows) : `${home.noticeRows.length} notice rows; e2e-notice-updated reads ${cityPill}`);
       ok(home.stampFonts.length > 0 && home.stampFonts.every(f => f === home.bodyFont && !/JetBrains Mono|monospace/i.test(f)), `${label}: the Latest stamp is in the body font, not mono`, [...new Set(home.stampFonts)].join(" | ") || "no stamps");
       ok(home.firstTitle === "A story that has settled", `${label}: the first Latest card is the settled story`, home.firstTitle);
       ok(home.railHeads === JSON.stringify(["Weather", "Weather watches and statements", "Notices"]), `${label}: the Right now heads are Weather, watches and statements, then Notices`, home.railHeads);
@@ -715,9 +722,10 @@ try {
       });
       ok(JSON.stringify([...noRepeat.ids].sort()) === JSON.stringify(["e2e-notice", "hw-e2e-changed", "hw-e2e-shutoff"]) && noRepeat.hrefs, `${label}: the rail shows the notices the alert bar doesn't hold`, noRepeat.ids.join(", "));
       ok(noRepeat.bar.includes("hw-e2e-boil") && noRepeat.ids.length > 0 && noRepeat.ids.every(id => !noRepeat.bar.includes(id)), `${label}: no notice in the rail is also in the alert bar`, `rail ${noRepeat.ids.join(", ")}; bar ${noRepeat.bar.join(", ")}`);
-      // #137: Latest doesn't leave out what the bar holds: the urgent boil-water advisory is in both
-      const both = await p.evaluate(() => ({ bar: !!document.querySelector('#abars [data-article="hw-e2e-boil"]'), feed: !!document.querySelector('#feed [data-article="hw-e2e-boil"]') }));
-      ok(both.bar && both.feed, `${label}: an urgent notice can be in both the alert bar and Latest`, JSON.stringify(both));
+      // #139: Water notices are out of Latest, urgent ones included: the boil-water advisory is in the bar, not in Latest
+      // (Latest is checked as filled, so the advisory's absence isn't an empty feed's)
+      const both = await p.evaluate(() => ({ bar: !!document.querySelector('#abars [data-article="hw-e2e-boil"]'), feed: !!document.querySelector('#feed [data-article="hw-e2e-boil"]'), cards: document.querySelectorAll("#feed .latest-card").length }));
+      ok(both.bar && !both.feed && both.cards === LATEST_IDS.length, `${label}: an urgent Water notice is in the alert bar but not in Latest`, JSON.stringify(both));
 
       // A Latest card opens its story, the way readers get there
       {
@@ -737,13 +745,27 @@ try {
       // #137: a Latest notice row opens the notice, the same way
       {
         const f = await open("home");
-        await f.waitForSelector('#feed [data-article="e2e-notice"]', { timeout: 5000 }).catch(() => {});
-        const why = await tryClick(f, '#feed [data-article="e2e-notice"]');
-        if (!why) await f.waitForFunction(() => location.hash === "#article-e2e-notice" && document.querySelector("#article h1")?.innerText === "A notice about a road", { timeout: 10000 }).catch(() => {});
+        await f.waitForSelector('#feed [data-article="e2e-notice-updated"]', { timeout: 5000 }).catch(() => {});
+        const why = await tryClick(f, '#feed [data-article="e2e-notice-updated"]');
+        if (!why) await f.waitForFunction(() => location.hash === "#article-e2e-notice-updated" && document.querySelector("#article h1")?.innerText === "A notice with an update", { timeout: 10000 }).catch(() => {});
         const hash = await f.evaluate(() => location.hash);
-        const h = await heading(f, "A notice about a road"), got = await view(f);
-        ok(!why && hash === "#article-e2e-notice" && h === "A notice about a road" && got === "article", `${label}: clicking a Latest notice row opens the notice`, why || `${hash} ${got} ${h}`);
+        const h = await heading(f, "A notice with an update"), got = await view(f);
+        ok(!why && hash === "#article-e2e-notice-updated" && h === "A notice with an update" && got === "article", `${label}: clicking a Latest notice row opens the notice`, why || `${hash} ${got} ${h}`);
         await f.close();
+      }
+
+      // #139: Water and Roads notices never reach Latest (a filled Latest, so it can't pass on an empty feed), and each is
+      // still listed on Notices (each must be found there, so it can't pass on an empty page)
+      {
+        const f = await open("home");
+        await f.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
+        const feed = await f.evaluate(ids => ({ cards: document.querySelectorAll("#feed .latest-card").length, found: ids.filter(id => !!document.querySelector(`#feed [data-article="${id}"]`)) }), LATEST_SKIPPED);
+        await f.close();
+        const n = await open("notices");
+        await n.waitForFunction(ids => ids.every(id => !!document.querySelector(`#notices [data-article="${id}"]`)), { timeout: 10000 }, LATEST_SKIPPED).catch(() => {});
+        const missing = await n.evaluate(ids => ids.filter(id => !document.querySelector(`#notices [data-article="${id}"]`)), LATEST_SKIPPED);
+        await n.close();
+        ok(feed.cards === LATEST_IDS.length && !feed.found.length && !missing.length, `${label}: Water and Roads notices never appear in Latest, and are still on Notices`, `${feed.cards} Latest cards; in Latest: ${feed.found.join(", ") || "none"}; missing from Notices: ${missing.join(", ") || "none"}`);
       }
 
       // #137: a superseded notice, left out of Latest, is still on Notices, under Earlier
