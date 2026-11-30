@@ -103,7 +103,8 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
   - **Developing:** every developing story as a pinned card with its live people count, the most recently updated first.
   - **Latest** (#137): one feed of settled articles and published notices together, up to 24, the most recently
     changed first (the latest of published, developing since and last update; ties go to the later published, then
-    the id). Notices replaced by a newer one (`supersededBy`) are left out. What drops off the end is still on
+    the id). Notices replaced by a newer one (`supersededBy`) are left out, and so are Water and Roads notices (#139,
+    `LATEST_SKIP_TYPES` in `home.js`), urgent ones included: they stay in the alert bar and on Notices. What drops off the end is still on
     Articles or Notices. Cards are of equal height: the headline (2 lines at most) on the left, and on the right the
     published or updated time. Under it, an article shows its like and comment counts; a notice shows its type pill
     and no counts (notices have no likes or comments yet). The whole card opens the story. The heart likes an article
@@ -116,7 +117,7 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
   - **The alert bar** under the header holds weather warnings, then urgent notices from the last week, the most urgent
     first. Any beyond the first fold behind "+N more". Right now never repeats a notice the bar holds, folded or not.
   - **Below 1024px:** tabs at the top, All, News and Notices. All and News show Developing and Latest, notices
-    included (News is the same as All for now). Notices shows Right now in their place. The choice lasts for the visit.
+    other than Water and Roads included (News is the same as All for now). Notices shows Right now in their place. The choice lasts for the visit.
   - **Below 760px:** Developing becomes a sideways swipe row, and the next card peeks in.
 - **Transit** (`#transit`, or `#transit-<route>`): a live map of every bus and ferry (MapLibre, OpenFreeMap tiles),
   updated every 15 seconds. Pick a route to see only it and its line; tap a vehicle for its headsign, next stop, speed,

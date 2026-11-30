@@ -6,7 +6,7 @@ Change a token there, not a colour in a rule._
 ## The idea
 
 **White, frosted and quiet.** Home is a front page plus a feed on a near-white page: the developing stories pinned as
-glass cards ("Developing"), the settled articles and the notices as one list ("Latest"), and a "Right now" side column on wide screens. Each
+glass cards ("Developing"), the settled articles and the notices (other than Water and Roads) as one list ("Latest"), and a "Right now" side column on wide screens. Each
 story is a room: the article on
 the left, its live chat docked beside it. After dark the same system turns to **Charcoal**. Only the colour tokens change.
 Colour is held back: ink on paper, with red and amber kept for warnings, and one "splash" colour still to be chosen.
