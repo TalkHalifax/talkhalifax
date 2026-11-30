@@ -260,10 +260,11 @@ function renderHome() {
   const newest = (a, b) => updated(b) - updated(a);
   const arts = S.stories.filter(x => x.kind === "article");
   const pins = arts.filter(x => x.stage === "developing").sort(newest);
-  // Latest: settled articles and published notices together, one order for both kinds (never by type or severity):
+  // Latest: settled articles and published notices together, leaving out any notice a newer one has superseded
+  // (ended or resolved notices without supersededBy stay), one order for both kinds (never by type or severity):
   // the most recently changed first, then the later published, then the smaller id
   const inLatest = x => (x.kind === "article" && x.stage === "archived")
-    || (x.kind === "notice" && (x.stage === "developing" || x.stage === "archived"));
+    || (x.kind === "notice" && !x.supersededBy && (x.stage === "developing" || x.stage === "archived"));
   const latestOrder = (a, b) => updated(b) - updated(a) || t(b.publishedAt) - t(a.publishedAt)
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const feed = S.stories.filter(inLatest).sort(latestOrder).slice(0, FEED_MAX);
