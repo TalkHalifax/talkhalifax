@@ -130,7 +130,7 @@ function renderRail(barList) {
   if (!rail || !body) return;
   const html = railWeather() + railWatches() + railNotices(barList);
   if (html) { rail.hidden = false; setCards(body, html); }
-  // Once stories have loaded, the column (the phone's Notices tab) is never blank
+  // Once stories have loaded, the column is never blank
   else if (S.stories) { rail.hidden = false; setCards(body, RAIL_EMPTY); }
   else { rail.hidden = true; setCards(body, ""); }
 }
@@ -161,89 +161,11 @@ function setCards(box, html) {
   }
 }
 
-// The phone tabs (Site's #homeTabs): the choice lasts for the visit, with nothing written to the address or storage
-const TABS = ["all", "news", "notices"];
-let homeTab = "all";
-
-/** Mark the chosen tab on #home (CSS shows its column below 1024px) and on the tab buttons; focus moves only on keys. */
-function applyTab(focus) {
-  const home = $("#home");
-  if (home) home.dataset.tab = homeTab;
-  applyPanels();
-  const box = $("#homeTabs");
-  if (!box) return;
-  for (const btn of box.querySelectorAll('[role="tab"]')) {
-    const on = btn.dataset.tab === homeTab;
-    btn.setAttribute("aria-selected", on ? "true" : "false");
-    btn.tabIndex = on ? 0 : -1;
-    if (on && focus) btn.focus();
-  }
-}
-
-// The tab panel roles apply only where the tabs show (below 1024px); on desktop the aside stays a plain landmark
-const PHONE = typeof matchMedia === "function" ? matchMedia("(max-width: 1023.98px)") : null;
-/** Each panel's own aria-labelledby from the markup (the aside's is its "Right now" head), put back off phone widths. */
-const ownLabel = new WeakMap();
-
-/** On phone widths, #homeMain and #homeRail are tab panels labelled by their tabs; otherwise neither has the role. */
-function applyPanels() {
-  const box = $("#homeTabs");
-  const tabs = box ? [...box.querySelectorAll('[role="tab"]')] : [];
-  for (const btn of tabs) if (!btn.id && btn.dataset.tab) btn.id = "homeTab-" + btn.dataset.tab;
-  const tabId = name => { const b = tabs.find(x => x.dataset.tab === name); return b && b.id ? b.id : ""; };
-  const main = $("#homeMain") || $("#home .home-main"), rail = $("#homeRail");
-  const phone = !!(PHONE && PHONE.matches);
-  const set = (el, tabLabel) => {
-    if (!el) return;
-    if (!ownLabel.has(el)) ownLabel.set(el, el.getAttribute("aria-labelledby") || "");
-    const label = (phone && tabLabel) || ownLabel.get(el);
-    if (phone) el.setAttribute("role", "tabpanel");
-    else el.removeAttribute("role");
-    if (label) el.setAttribute("aria-labelledby", label);
-    else el.removeAttribute("aria-labelledby"); // a label pointing at nothing is worse than none
-  };
-  set(main, tabId(homeTab === "all" || homeTab === "news" ? homeTab : "all"));
-  set(rail, tabId("notices"));
-}
-
-if (PHONE) {
-  if (typeof PHONE.addEventListener === "function") PHONE.addEventListener("change", applyPanels);
-  else if (typeof PHONE.addListener === "function") PHONE.addListener(applyPanels);
-}
-
-function selectTab(tab, focus) {
-  if (!TABS.includes(tab)) return;
-  homeTab = tab;
-  applyTab(focus);
-}
-
-/** One click and one key listener on the tab list, once: arrows move between tabs (wrapping), Home and End to the ends. */
-function wireTabs() {
-  const box = $("#homeTabs");
-  if (!box || box.dataset.wired) return;
-  box.dataset.wired = "1";
-  box.addEventListener("click", e => {
-    const btn = e.target.closest('[role="tab"]');
-    if (btn && box.contains(btn)) selectTab(btn.dataset.tab, false);
-  });
-  box.addEventListener("keydown", e => {
-    const i = TABS.indexOf(homeTab), n = TABS.length;
-    const t = e.key === "ArrowRight" ? TABS[(i + 1) % n]
-      : e.key === "ArrowLeft" ? TABS[(i - 1 + n) % n]
-      : e.key === "Home" ? TABS[0]
-      : e.key === "End" ? TABS[n - 1] : null;
-    if (!t) return;
-    e.preventDefault();
-    selectTab(t, true);
-  });
-}
-
 const EMPTY_ALL = '<div class="msg">Nothing developing right now. New stories appear here as the newsroom publishes them, and settled ones are in <a href="#articles" data-go="articles">Articles</a>.</div>';
 
 /** Home is the developing stories pinned first, then Latest: the settled articles and the published notices (except
  *  Water and Roads ones, see LATEST_SKIP_TYPES) together as one feed, each the most recently updated first. */
 function renderHome() {
-  wireTabs(); applyTab(false);
   renderBanners(); // the alert bar, and the "Right now" column with it
   // Build 1 drew everything in #devCards; the sections below replace it
   const dev = $("#devCards");
@@ -255,8 +177,6 @@ function renderHome() {
     feedSec.hidden = true; setCards(feedBox, "");
     return;
   }
-  const tabs = $("#homeTabs");
-  if (tabs) tabs.hidden = false;
   const t = tms;
   const offline = !navigator.onLine;
   const updated = x => Math.max(t(x.lastUpdate), t(x.developingSince), t(x.publishedAt));
