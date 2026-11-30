@@ -7,6 +7,9 @@ const BUBBLE_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" 
 // ---------- Home ----------
 const WEEK = 7 * 864e5;
 const FEED_MAX = 24;
+// Notice types left out of Latest: routine water repairs and road work crowded out the articles (#139); they still
+// show in the alert bar and on the Notices page
+const LATEST_SKIP_TYPES = ["Water", "Roads"];
 const RAIL_NOTICES = 3;
 const WX_MAX_AGE = 3 * 36e5; // matches WX_MAX_AGE in app.js, which doesn't export it: an old reading is worse than none
 
@@ -237,8 +240,8 @@ function wireTabs() {
 
 const EMPTY_ALL = '<div class="msg">Nothing developing right now. New stories appear here as the newsroom publishes them, and settled ones are in <a href="#articles" data-go="articles">Articles</a>.</div>';
 
-/** Home is the developing stories pinned first, then Latest: the settled articles and the published notices together
- *  as one feed, each the most recently updated first. */
+/** Home is the developing stories pinned first, then Latest: the settled articles and the published notices (except
+ *  Water and Roads ones, see LATEST_SKIP_TYPES) together as one feed, each the most recently updated first. */
 function renderHome() {
   wireTabs(); applyTab(false);
   renderBanners(); // the alert bar, and the "Right now" column with it
@@ -261,10 +264,12 @@ function renderHome() {
   const arts = S.stories.filter(x => x.kind === "article");
   const pins = arts.filter(x => x.stage === "developing").sort(newest);
   // Latest: settled articles and published notices together, leaving out any notice a newer one has superseded
-  // (ended or resolved notices without supersededBy stay), one order for both kinds (never by type or severity):
+  // (ended or resolved notices without supersededBy stay) and every notice of a LATEST_SKIP_TYPES type, urgent ones
+  // included; one order for both kinds (never by type or severity):
   // the most recently changed first, then the later published, then the smaller id
   const inLatest = x => (x.kind === "article" && x.stage === "archived")
-    || (x.kind === "notice" && !x.supersededBy && (x.stage === "developing" || x.stage === "archived"));
+    || (x.kind === "notice" && !x.supersededBy && (x.stage === "developing" || x.stage === "archived")
+      && !LATEST_SKIP_TYPES.includes(noticeType(x)));
   const latestOrder = (a, b) => updated(b) - updated(a) || t(b.publishedAt) - t(a.publishedAt)
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const feed = S.stories.filter(inLatest).sort(latestOrder).slice(0, FEED_MAX);
