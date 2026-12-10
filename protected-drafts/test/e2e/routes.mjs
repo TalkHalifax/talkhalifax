@@ -1343,9 +1343,10 @@ try {
         const saved = () => p.evaluate(async () => {
           const names = await caches.keys(), shell = names.find(n => n.endsWith("-shell"));
           const hit = shell ? await (await caches.open(shell)).match("/") : null;
-          const paths = [];
-          for (const n of names) for (const r of await (await caches.open(n)).keys()) paths.push(new URL(r.url).pathname);
-          return { page: hit ? await hit.text() : "", shared: paths.filter(x => /^\/(s|og)\//.test(x)) };
+          const urls = [];
+          for (const n of names) for (const r of await (await caches.open(n)).keys()) urls.push(new URL(r.url));
+          // This site's only: Google's font files, saved too, also have addresses starting /s/
+          return { page: hit ? await hit.text() : "", shared: urls.filter(u => u.origin === location.origin && /^\/(s|og)\//.test(u.pathname)).map(u => u.pathname) };
         });
         let why = await controlled();
         const before = await saved();
