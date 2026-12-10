@@ -504,6 +504,7 @@ document.getElementById("sfInstallBtn").addEventListener("click", async () => {
 const shared = /^\/s\/([A-Za-z0-9_.~-]{1,200})$/.exec(location.pathname);
 if (shared) {
   document.title = "TalkHalifax";
+  $('link[rel="canonical"]')?.setAttribute("href", "https://talkhalifax.ca/"); // as index.html has it
   try { history.replaceState(null, "", "/#article-" + shared[1]); } catch (e) {}
 }
 show(shared ? "article-" + shared[1] : location.hash.slice(1) || "home");
