@@ -116,8 +116,9 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
     - With nothing to show, it says "Nothing right now."
   - **The alert bar** under the header holds weather warnings, then urgent notices from the last week, the most urgent
     first. Any beyond the first fold behind "+N more". Right now never repeats a notice the bar holds, folded or not.
-  - **Below 1024px:** tabs at the top, All, News and Notices. All and News show Developing and Latest, notices
-    other than Water and Roads included (News is the same as All for now). Notices shows Right now in their place. The choice lasts for the visit.
+  - **Below 1024px** (#141): no tabs. Home is the alert bar, Developing and Latest; Right now isn't shown. Its
+    contents are elsewhere: weather in the header and menu, watches and notices on Notices, urgent items in the alert
+    bar.
   - **Below 760px:** Developing becomes a sideways swipe row, and the next card peeks in.
 - **Transit** (`#transit`, or `#transit-<route>`): a live map of every bus and ferry (MapLibre, OpenFreeMap tiles),
   updated every 15 seconds. Pick a route to see only it and its line; tap a vehicle for its headsign, next stop, speed,

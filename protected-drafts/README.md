@@ -26,8 +26,26 @@ does nothing until it's promoted.
    - refuses the promote scripts and the scripts that set secrets;
    - refuses `.claude/`, `CLAUDE.md`, `.git`, `node_modules` and secrets, whatever the list says;
    - refuses to overwrite an existing migration, because applied migrations are never edited;
-   - after a `package.json` draft, reminds you to run `npm install` and commit `package-lock.json` with it.
+   - after a `package.json` draft, reminds you to update `package-lock.json`. Do it as described below, not with a
+     plain `npm install`.
 4. **Commit, push, wait for `check`, merge.**
+
+## Dependencies, Worker configs and migrations (#144)
+
+Every `package.json`, Worker config or migration draft, and every later change to one, gets an Infrastructure &
+Continuity review before it's promoted. The review always covers:
+
+- in `package.json`, every script, lifecycle hook, override and dependency;
+- in Worker configs, `build`, `main`, `account_id`, `vars`, routes, crons, Durable Object migrations and every binding,
+  including any `remote` setting;
+- in migrations, the next free number, additive SQL only, and that the currently deployed code still works after it
+  runs.
+
+After promoting a `package.json` draft, run `npm install --package-lock-only --ignore-scripts`. Infrastructure &
+Continuity reviews the `package-lock.json` diff before anyone installs from it locally, and before merge. Then run
+`npm ci`.
+
+## CI
 
 Until the draft is promoted on its branch, the pull request's `check` fails at "No unpromoted drafts". That's
 expected: promotion is what lets CI run the change for real.

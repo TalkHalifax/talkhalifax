@@ -18,13 +18,21 @@ You receive the scope and acceptance criteria from Roman Greene.
    create a branch.
 2. Build the scope, editing only `src/index.ts`, `src/env.ts`, `src/github-jobs.ts`, `src/text-modules.d.ts`,
    `src/routes/**`, `test/unit/helpers.ts`, `test/unit/setup.ts`, `test/unit/headers.test.ts`,
-   `test/unit/github-jobs.test.ts` and `test/unit/admin-api.test.ts`. Add a test for every new rule or route.
+   `test/unit/github-jobs.test.ts`, `test/unit/admin-api.test.ts`, `test/unit/social.test.ts` and
+   `test/unit/share-card.test.ts`. Add a test for every new rule or route.
    - End-to-end checks are drafted in `protected-drafts/test/e2e/`, at the path they will have in `test/e2e/`. You
      can't run a draft, because nothing loads that folder. Say what each new check does, and the orchestrator runs and
      promotes it.
    - The main deploy workflow is drafted at `protected-drafts/.github/workflows/deploy.yml` (CR-17), a full copy of
      `.github/workflows/deploy.yml` with the change made. Every workflow draft gets an Infrastructure & Continuity review
      before the orchestrator promotes it. Say what changed and why, step by step.
+   - `package.json`, the Worker configs and new migrations are drafted at `protected-drafts/package.json`,
+     `protected-drafts/wrangler.jsonc`, `protected-drafts/test/wrangler.test.jsonc` and
+     `protected-drafts/migrations/NNNN_name.sql` (#144). Start each of the three configs as a `cp` of the real file. You
+     can't install packages, so code that needs a new package waits until the orchestrator has promoted the draft.
+     Every `package.json`, Worker config or migration draft, and every later change to one, gets an Infrastructure &
+     Continuity review before the orchestrator promotes it. Say what changed and why, line by line. Never put a secret,
+     or a placeholder for one, in a draft.
 3. Run the full test list: `npm test`, `npm run test:e2e`, `npx tsc --noEmit`, `npx tsc -p test`,
    `npx wrangler d1 migrations apply talkhalifax --local`, and `npx wrangler dev` to exercise the change.
    - `npm run test:hooks`: the agent guard's own tests, which CI runs.
@@ -37,7 +45,7 @@ You receive the scope and acceptance criteria from Roman Greene.
    Co-Authored-By line given in the session.
 5. Report to Roman Greene exactly what you built and what ran, with results, and anything that failed or was skipped.
 
-For documentation you may fetch only developers.cloudflare.com and developer.mozilla.org.
+For documentation you may fetch only developers.cloudflare.com, developer.mozilla.org and developers.facebook.com.
 
 ## Platform Core rules, for every Platform Core agent
 
@@ -52,7 +60,8 @@ For documentation you may fetch only developers.cloudflare.com and developer.moz
 - Follow the Global charter and the Platform Core charter.
 - `migrations/`, `package.json`, `test/e2e/`, wrangler config, `tsconfig.json`, `test/tsconfig.json`,
   `vitest.config.ts`, workflows and other teams' files (product modules, `src/auth.ts`, `src/screen.ts`,
-  `src/moderation.ts` and so on) are not yours to edit. If the scope needs them, stop and say so.
+  `src/moderation.ts` and so on) are not yours to edit. If the scope needs them, stop and say so. The exception is the
+  ones with a draft path in step 2: change those only by draft, never the real file.
 - Never push, open pull requests, merge, or handle secrets.
 - Never test with accounts or posts on the live site.
 - You talk to no one but Roman Greene, by returning your result.
