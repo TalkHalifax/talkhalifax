@@ -1,8 +1,9 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { Resvg } from "@resvg/resvg-wasm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Env } from "../../src/env";
 import worker from "../../src/index";
-import { cardSvg, CardStory, drawCard, esc, fitHeadline, headlineWidth, RESVG_OPTIONS, sourceLine, startOnce } from "../../src/routes/share-card";
+import { CARD_DESIGN, cardSvg, CardStory, drawCard, esc, fitHeadline, headlineWidth, RESVG_OPTIONS, sourceLine, startOnce } from "../../src/routes/share-card";
 import { WIDTHS } from "../../src/routes/share-card-widths";
 import { env, makeStory } from "./helpers";
 
@@ -112,6 +113,49 @@ describe("GET /s/<id>", () => {
     expect(r.headers.get("content-type")).toContain("text/html");
     expect(await r.text()).toBe("");
   });
+  it("keeps notices out of search engines, and only notices", async () => {
+    await makeStory("sh-a");
+    await makeStory("sh-settled", {}, { stage: "archived" });
+    await makeStory("sh-notice", { kind: "notice" });
+    await makeStory("sh-old-notice", { kind: "notice" }, { stage: "archived" });
+    for (const method of ["GET", "HEAD"]) {
+      for (const id of ["sh-notice", "sh-old-notice"]) expect((await get(`/s/${id}`, { method })).headers.get("x-robots-tag"), `${method} ${id}`).toBe("noindex");
+      for (const id of ["sh-a", "sh-settled"]) expect((await get(`/s/${id}`, { method })).headers.get("x-robots-tag"), `${method} ${id}`).toBeNull();
+    }
+  });
+});
+
+describe("the old workers.dev address", () => {
+  const OLD = "https://talkhalifax.alexwmmolloy.workers.dev";
+  /** The test bindings, recording every query. */
+  function watchedEnv() {
+    const queries: string[] = [];
+    const DB = { prepare: (sql: string) => { queries.push(sql); return env.DB.prepare(sql); } };
+    return { env: { ...env, DB } as unknown as Env, queries };
+  }
+  const ask = (e: Env, url: string, init: RequestInit = {}) =>
+    worker.fetch!(new Request(url, { redirect: "manual", ...init }) as never, e, createExecutionContext());
+
+  it("sends share links and cards to the site, for scripts too, before any query or drawing", async () => {
+    await makeStory("old-a");
+    const render = vi.spyOn(resvgProto, "render");
+    const w = watchedEnv();
+    // No sec-fetch-mode, as a script asks; then as a picture on a page
+    for (const headers of [{}, { "sec-fetch-mode": "no-cors" }] as Record<string, string>[]) for (const method of ["GET", "HEAD"])
+      for (const host of [OLD, `${OLD}.`]) for (const path of ["/s/old-a", "/og/old-a-v1.png", "/og/old-a-v1.png?x=1", "/s/old-never"]) {
+        const r = await ask(w.env, host + path, { method, headers });
+        expect(r.status, `${method} ${host}${path}`).toBe(302);
+        expect(r.headers.get("location"), `${method} ${host}${path}`).toBe(ORIGIN + path);
+      }
+    expect(w.queries).toEqual([]);
+    expect(render).not.toHaveBeenCalled();
+  });
+  it("doesn't redirect anything else that isn't a page visit", async () => {
+    const w = watchedEnv();
+    for (const path of ["/", "/app.js", "/api/stories"]) expect((await ask(w.env, OLD + path)).status, path).toBe(200);
+    expect(w.queries.length).toBeGreaterThan(0); // the feed's query was seen, so the test above would see one
+    for (const path of ["/s/old-a", "/og/old-a-v1.png"]) expect((await ask(w.env, OLD + path, { method: "POST" })).status, path).not.toBe(302);
+  });
 });
 
 describe("stories that aren't public", () => {
@@ -146,13 +190,16 @@ describe("stories that aren't public", () => {
 });
 
 describe("GET /og/<id>-v<version>.png", () => {
-  it("is a 1200x630 PNG, kept for a day at most", async () => {
+  it("is a 1200x630 PNG, kept for an hour by others and a day by our own cache", async () => {
     await makeStory("og-size");
     const r = await get("/og/og-size-v1.png");
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("image/png");
-    expect(r.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(r.headers.get("cache-control")).toBe("public, max-age=3600");
     expect(pngSize(await bytes(r))).toEqual([1200, 630]);
+    const kept = await caches.default.match(`${ORIGIN}/og/design-${CARD_DESIGN}/og/og-size-v1.png`);
+    expect(kept?.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(pngSize(await bytes(kept!))).toEqual([1200, 630]);
   });
   it("sends any other version to the current one", async () => {
     await makeStory("og-ver", {}, { version: 3 });
@@ -176,7 +223,7 @@ describe("GET /og/<id>-v<version>.png", () => {
     expect(render).toHaveBeenCalledTimes(1);
     const again = await get("/og/og-once-v1.png?utm_source=x");
     expect(again.headers.get("content-type")).toBe("image/png");
-    expect(again.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(again.headers.get("cache-control")).toBe("public, max-age=3600");
     expect(await bytes(again)).toEqual(first);
     expect(render).toHaveBeenCalledTimes(1);
     await setCols("og-once", "version = 2, headline = 'Another headline'");
@@ -196,6 +243,7 @@ describe("GET /og/<id>-v<version>.png", () => {
     const r = await get("/og/og-head-v1.png", { method: "HEAD" });
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("image/png");
+    expect(r.headers.get("cache-control")).toBe("public, max-age=3600");
     expect((await bytes(r)).length).toBe(0);
     expect(render).not.toHaveBeenCalled();
   });

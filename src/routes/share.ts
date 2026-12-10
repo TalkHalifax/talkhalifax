@@ -4,10 +4,10 @@
 import { Env, SITE } from "../env";
 import { CARD_DESIGN, CARD_HEIGHT, CARD_WIDTH, CardStory, drawCard, esc } from "./share-card";
 
-type SharedStory = CardStory & { id: string; dek: string; version: number };
+type SharedStory = CardStory & { id: string; kind: string; dek: string; version: number };
 
 const publicStory = (env: Env, id: string) =>
-  env.DB.prepare(`SELECT id, section, headline, dek, source_url, published_at, version FROM stories
+  env.DB.prepare(`SELECT id, kind, section, headline, dek, source_url, published_at, version FROM stories
     WHERE id = ? AND stage IN ('developing', 'archived') AND kind IN ('article', 'notice')`).bind(id).first<SharedStory>();
 
 const cardPath = (s: SharedStory) => `/og/${s.id}-v${s.version}.png`;
@@ -49,6 +49,8 @@ async function sharePage(req: Request, env: Env, url: URL): Promise<Response> {
   // These describe the page before it's rewritten
   for (const h of ["etag", "last-modified", "content-length"]) out.headers.delete(h);
   out.headers.set("cache-control", "no-cache");
+  // A notice can name someone, as police ones do, and a search engine could go on showing it after it's taken down
+  if (story.kind === "notice") out.headers.set("x-robots-tag", "noindex");
   return new HTMLRewriter()
     .on("head > title", { element(e) { e.setInnerContent(`${story.headline} | TalkHalifax`); } }) // escapes it
     .on('head > link[rel="canonical"]', { element(e) { e.setAttribute("href", `${SITE}/s/${story.id}`); } })
@@ -61,7 +63,9 @@ async function sharePage(req: Request, env: Env, url: URL): Promise<Response> {
 
 // ---------- /og/<id>-v<version>.png ----------
 
-const CARD_HEADERS = { "content-type": "image/png", "cache-control": "public, max-age=86400" };
+// Others keep a card for an hour, so one that's taken down goes soon. Our own cache keeps it a day: the database is asked first.
+const CARD_HEADERS = { "content-type": "image/png", "cache-control": "public, max-age=3600" };
+const KEPT_HEADERS = { ...CARD_HEADERS, "cache-control": "public, max-age=86400" };
 const noCard = (status: number, text: string) => new Response(text, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 
 async function shareCard(req: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
@@ -80,6 +84,6 @@ async function shareCard(req: Request, env: Env, url: URL, ctx: ExecutionContext
     console.error(`share card ${story.id} v${story.version}:`, e);
     return noCard(500, "Couldn't draw this card");
   }
-  ctx.waitUntil(cache.put(key, new Response(png, { headers: CARD_HEADERS })).catch(e => console.error("share card cache:", e)));
+  ctx.waitUntil(cache.put(key, new Response(png, { headers: KEPT_HEADERS })).catch(e => console.error("share card cache:", e)));
   return new Response(png, { headers: CARD_HEADERS });
 }
