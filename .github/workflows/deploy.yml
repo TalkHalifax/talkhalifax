@@ -31,7 +31,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # No install scripts, same as the deploy job, so a pull request proves the tools work without them
+      - run: npm ci --ignore-scripts
       - name: Type check
         run: npx tsc --noEmit
       - name: Client script parses
@@ -54,8 +55,8 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment: production
+    # CLOUDFLARE_API_TOKEN is never set here: only the three steps that call Cloudflare get it, so the package install can't read it
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v7
@@ -91,10 +92,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # No install scripts: one could change wrangler or PATH and catch the token in a later step
+      - run: npm ci --ignore-scripts
       - name: Apply database migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx wrangler d1 migrations apply talkhalifax --remote
       - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx wrangler deploy
       # Load the live site. If it's broken, go back to the previous version (database migrations stay applied)
       - name: Smoke test
@@ -118,4 +124,6 @@ jobs:
           exit 1
       - name: Roll back
         if: failure() && steps.smoke.outcome == 'failure'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx wrangler rollback --yes --message "Smoke test failed for ${GITHUB_SHA::7}"
