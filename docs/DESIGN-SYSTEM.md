@@ -109,8 +109,8 @@ text sizes must already be readable: 16px body minimum on inputs to stop iOS zoo
 | Pill | `.pill` | Status labels (LIVE, Update, area) |
 | Alert banner | `.abar` | Solid band on Home for city notices and weather warnings |
 | Byline | `.byline` | Author, date, read time, then the AI disclosure linking to the source. An "Updated" time only if the story has really changed |
-| Byline row | `.by-row`, `.by-acts` | On a published story, the byline with its actions (`.by-acts`) beside it on the right, 12px apart, top-aligned, 20px below (18px under 560px): the like heart (`.like`) on an article, then Share, 16px apart. Notices have no heart: they're facts to act on, with no chat or comments. Drafts have neither |
-| Share button | `.share`, `.share-said` | On every published article and notice: the share icon and "Share", styled and sized like the heart (20px to see, 44px to tap), `--ink` on hover. Touch devices get the system share sheet; elsewhere it copies the story's `/s/` link and "Link copied" (`role="status"`, 12.5px 600 `--ink`) shows under it for 4 s without moving anything. If copying fails, the link appears selected in a field under the byline (the `.reset-link` box) |
+| Byline row | `.by-row`, `.by-acts` | On a published story, the byline with its actions (`.by-acts`) beside it on the right, 12px apart, top-aligned, 20px below (18px under 560px): the like heart (`.like`) on an article, then Share, 16px apart. The actions are at least 80px wide, so "Link copied" never reaches the byline. Notices have no heart: they're facts to act on, with no chat or comments. Drafts have neither |
+| Share button | `.share`, `.share-said` | On every published article and notice: the share icon and "Share", styled and sized like the heart (20px to see, 44px to tap), `--ink` on hover. Touch devices get the system share sheet; elsewhere it copies the story's `/s/` link and "Link copied" (`role="status"`, 12.5px 600 `--ink`) shows under it for 4 s without moving anything. If copying fails, the link appears selected in a 16px field under the byline (the `.reset-link` box). Both survive a live update |
 | What to do | `.todo` | Solid card under the byline with the reader's actions. Left out when there are none |
 | Facts | `.facts` | Compact label/value list, copied facts only: under "What to do" on a notice, as "Key details" (`.key-details`) below the story on an article |
 | Story subheading | `.body h2` | From a body string starting `## ` |
@@ -120,7 +120,7 @@ text sizes must already be readable: 16px body minimum on inputs to stop iOS zoo
 | Button | `.btn`, `.send`, `.danger-btn` | 44px minimum; ink fill for the main action |
 | Switch | `.switch` | Settings |
 | Forms | `.auth-form`, `.auth-err` (`.ok`), `.ts-box` | Sign-in, sign-up with Turnstile, reset |
-| Moderation | `.report`, `.mod-tools`, `.rep-done`, `.reset-link` | Moderators only |
+| Moderation | `.report`, `.mod-tools`, `.rep-done`, `.reset-link` | Moderators only, except `.reset-link`, a box with a link to copy, which Share uses too |
 | Legal | `.legal` | Privacy page reading width |
 | Admin site | `public/admin.css` in the admin repo | Its own small stylesheet on the same tokens: a centred sign-in card (`.signin`), side menu with Sign out that stacks on phones, glass cards, wide lists that scroll inside their card. Charts use `--ink` only, one measure per plot with a shared zero baseline; hover shows the exact value and every chart can show as a table |
 

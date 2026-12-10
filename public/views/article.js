@@ -26,28 +26,43 @@ const readTime = a => Math.max(1, Math.round([...a.body, ...(a.actions || []), .
 const bodyLine = p => p.startsWith("## ") ? `<h2>${esc(p.slice(3))}</h2>` : `<p>${linkify(p)}</p>`;
 
 // ---------- Share: the story's /s/ link, by the share sheet on touch devices, otherwise copied ----------
-let shareByHand = null, saidTimer = 0; // the story showing its link to copy by hand, kept here so a live update redraws it
+// The stories showing "Link copied" and the link to copy by hand, kept here so a live update redraws them
+let shareSaid = null, shareByHand = null, saidTimer = 0;
+let sharing = false; // a share or copy is still out, so a tap can't fire twice
 const shareUrl = id => `${location.origin}/s/${encodeURIComponent(id)}`;
-const shareButton = a => `<button type="button" class="share" data-share="${esc(a.id)}" aria-label="Share this story">${SHARE_ICON}<b>Share</b></button><span class="share-said" role="status"></span>`;
+// Redrawn with "Link copied" already in it, the message has no role, so it isn't announced again; sayCopied puts the role back
+const shareButton = a => `<button type="button" class="share" data-share="${esc(a.id)}" aria-label="Share this story">${SHARE_ICON}<b>Share</b></button>${shareSaid === a.id ? `<span class="share-said">Link copied</span>` : `<span class="share-said" role="status"></span>`}`;
 const shareLinkHTML = id => `<div class="reset-link glass" id="shareLink"><label for="shareUrl">Copy this link to share the story</label><div class="row2"><input id="shareUrl" readonly value="${esc(shareUrl(id))}"></div></div>`;
+/** Says "Link copied" for 4 s, or clears it (null). The page may have been redrawn, so its place is looked up each time. */
+function sayCopied(id) {
+  clearTimeout(saidTimer);
+  shareSaid = id;
+  if (id) saidTimer = setTimeout(sayCopied, 4000, null);
+  const s = $(".share-said");
+  if (s) { s.setAttribute("role", "status"); s.textContent = id ? "Link copied" : ""; }
+}
+const shareUrlFocused = () => document.activeElement?.id === "shareUrl";
+function selectShareUrl(options) { const i = $("#shareUrl"); if (i) { i.focus(options); i.select(); } }
 async function shareStory(id) {
+  if (sharing) return;
+  sharing = true;
+  try { await shareOrCopy(id); } finally { sharing = false; }
+}
+async function shareOrCopy(id) {
   const url = shareUrl(id);
-  // The page may be redrawn while the share sheet or the copy is out, so look the message's place up each time
-  const say = t => { const s = $(".share-said"); if (s && S.article === id) s.textContent = t; };
   if (navigator.share && matchMedia("(pointer: coarse)").matches) {
     try { await navigator.share({ title: S.full[id]?.headline, url }); return; }
     catch (e) { if (e.name === "AbortError") return; } // closed without sharing; anything else falls back to copying
   }
-  clearTimeout(saidTimer); say("");
+  sayCopied(null);
   let copied = true;
   try { await navigator.clipboard.writeText(url); } catch (e) { copied = false; }
   if (S.article !== id) return;
   $("#shareLink")?.remove();
   shareByHand = copied ? null : id;
-  if (copied) { say("Link copied"); saidTimer = setTimeout(() => say(""), 4000); return; }
+  if (copied) return sayCopied(id);
   $("#article .by-row")?.insertAdjacentHTML("afterend", shareLinkHTML(id));
-  const i = $("#shareUrl");
-  if (i) { i.focus(); i.select(); }
+  selectShareUrl();
 }
 
 /** The article itself (shared by Developing and Articles views, and swapped in place on live updates). */
@@ -101,10 +116,11 @@ async function fetchStory(id) {
   return a;
 }
 
-async function renderArticle() {
+/** keepLink: a live update, not a visit, so a link shown to copy by hand stays. */
+async function renderArticle(keepLink = false) {
   const v = $("#article");
   const id = S.article;
-  shareByHand = null;
+  if (!keepLink) shareByHand = null;
   v.classList.remove("wide");
   let a = S.full[id];
   if (!a) {
@@ -183,7 +199,9 @@ async function refreshArticleInPlace(id) {
   try { a = await fetchStory(id); } catch (e) { return; }
   const col = $("#articleCol");
   if (S.current !== "article" || S.article !== id || !col) return;
+  const linkFocused = shareUrlFocused();
   col.innerHTML = back(a) + articleHTML(a);
+  if (linkFocused) selectShareUrl({ preventScroll: true });
   wireStageTools();
   const art = col.querySelector("article");
   if (art) { art.classList.remove("flash-update"); void art.offsetWidth; art.classList.add("flash-update"); }
@@ -193,7 +211,11 @@ async function refreshArticleInPlace(id) {
 async function storyClosed(id) {
   leaveRoom();
   delete S.full[id];
-  if (S.current === "article" && S.article === id) { await renderArticle(); }
+  if (S.current !== "article" || S.article !== id) return;
+  const linkFocused = shareUrlFocused();
+  await renderArticle(true);
+  // Only if focus hasn't gone anywhere else while the story loaded
+  if (linkFocused && document.activeElement === document.body) selectShareUrl({ preventScroll: true });
 }
 
 function wireStageTools() {
