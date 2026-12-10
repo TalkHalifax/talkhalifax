@@ -14,8 +14,14 @@
       "test/unit/headers.test.ts",
       "test/unit/github-jobs.test.ts",
       "test/unit/admin-api.test.ts",
+      "test/unit/social.test.ts",
+      "test/unit/share-card.test.ts",
       "protected-drafts/test/e2e/**",
-      "protected-drafts/.github/workflows/deploy.yml"
+      "protected-drafts/.github/workflows/deploy.yml",
+      "protected-drafts/package.json",
+      "protected-drafts/wrangler.jsonc",
+      "protected-drafts/test/wrangler.test.jsonc",
+      "protected-drafts/migrations/*.sql"
     ],
     "deny": []
   },
@@ -50,11 +56,20 @@
     ["git", "add", "test/unit/headers.test.ts"],
     ["git", "add", "test/unit/github-jobs.test.ts"],
     ["git", "add", "test/unit/admin-api.test.ts"],
+    ["git", "add", "test/unit/social.test.ts"],
+    ["git", "add", "test/unit/share-card.test.ts"],
     ["git", "add", "re:^protected-drafts/test/e2e/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"],
     ["git", "add", "protected-drafts/.github/workflows/deploy.yml"],
+    ["git", "add", "protected-drafts/package.json"],
+    ["git", "add", "protected-drafts/wrangler.jsonc"],
+    ["git", "add", "protected-drafts/test/wrangler.test.jsonc"],
+    ["git", "add", "re:^protected-drafts/migrations/[0-9]{4}_[a-z0-9_]+\\.sql$"],
     ["cp", "re:^test/e2e/[a-z0-9-]+\\.mjs$", "re:^protected-drafts/test/e2e/[a-z0-9-]+\\.mjs$"],
     ["cp", ".github/workflows/deploy.yml", "protected-drafts/.github/workflows/deploy.yml"],
+    ["cp", "package.json", "protected-drafts/package.json"],
+    ["cp", "wrangler.jsonc", "protected-drafts/wrangler.jsonc"],
+    ["cp", "test/wrangler.test.jsonc", "protected-drafts/test/wrangler.test.jsonc"],
     ["git", "commit", "-m", "*"]
   ],
-  "webfetch": ["developers.cloudflare.com", "developer.mozilla.org"]
+  "webfetch": ["developers.cloudflare.com", "developer.mozilla.org", "developers.facebook.com"]
 }
