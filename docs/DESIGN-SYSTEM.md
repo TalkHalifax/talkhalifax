@@ -109,7 +109,8 @@ text sizes must already be readable: 16px body minimum on inputs to stop iOS zoo
 | Pill | `.pill` | Status labels (LIVE, Update, area) |
 | Alert banner | `.abar` | Solid band on Home for city notices and weather warnings |
 | Byline | `.byline` | Author, date, read time, then the AI disclosure linking to the source. An "Updated" time only if the story has really changed |
-| Byline row | `.by-row` | On a published article (developing or settled), the byline with the like heart (`.like`) beside it on the right, 12px apart, top-aligned, 20px below (18px under 560px). Notices have no heart: they're facts to act on, with no chat or comments. Drafts have none either |
+| Byline row | `.by-row`, `.by-acts` | On a published story, the byline with its actions (`.by-acts`) beside it on the right, 12px apart, top-aligned, 20px below (18px under 560px): the like heart (`.like`) on an article, then Share, 16px apart. Notices have no heart: they're facts to act on, with no chat or comments. Drafts have neither |
+| Share button | `.share`, `.share-said` | On every published article and notice: the share icon and "Share", styled and sized like the heart (20px to see, 44px to tap), `--ink` on hover. Touch devices get the system share sheet; elsewhere it copies the story's `/s/` link and "Link copied" (`role="status"`, 12.5px 600 `--ink`) shows under it for 4 s without moving anything. If copying fails, the link appears selected in a field under the byline (the `.reset-link` box) |
 | What to do | `.todo` | Solid card under the byline with the reader's actions. Left out when there are none |
 | Facts | `.facts` | Compact label/value list, copied facts only: under "What to do" on a notice, as "Key details" (`.key-details`) below the story on an article |
 | Story subheading | `.body h2` | From a body string starting `## ` |

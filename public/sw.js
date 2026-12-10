@@ -85,6 +85,18 @@ self.addEventListener("fetch", e => {
   }
   if (url.origin !== location.origin) return;
 
+  // Share links: the same page with one story's title and preview tags, so never saved as the shell. Offline, the saved
+  // shell opens the story. Story cards (/og/) are never saved either.
+  if (req.mode === "navigate" && url.pathname.startsWith("/s/")) {
+    e.respondWith(fetch(req).catch(async err => {
+      const hit = await (await caches.open(SHELL)).match("/");
+      if (hit) return hit;
+      throw err;
+    }));
+    return;
+  }
+  if (/^\/(s|og)\//.test(url.pathname)) return;
+
   // Pages: the one page, with the hash doing the routing, so any navigation falls back to the cached shell
   if (req.mode === "navigate") {
     e.respondWith(networkFirst(req, SHELL, "/"));

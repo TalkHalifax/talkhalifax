@@ -1,4 +1,4 @@
-import { $, esc, linkify, fmt, hm, fullDate, ago, S, reported, avatar, applyChatState, wireChat, back, lazy, loadStories, likeButton } from "../app.js";
+import { $, esc, linkify, fmt, hm, fullDate, ago, S, reported, avatar, applyChatState, wireChat, back, lazy, loadStories, likeButton, SHARE_ICON } from "../app.js";
 import { getJSON, sendReport } from "../api.js";
 import { renderComposer, leaveRoom, connectRoom } from "../chat.js";
 
@@ -25,6 +25,31 @@ const readTime = a => Math.max(1, Math.round([...a.body, ...(a.actions || []), .
 /** A line of a story's text: a string starting "## " is a subheading. */
 const bodyLine = p => p.startsWith("## ") ? `<h2>${esc(p.slice(3))}</h2>` : `<p>${linkify(p)}</p>`;
 
+// ---------- Share: the story's /s/ link, by the share sheet on touch devices, otherwise copied ----------
+let shareByHand = null, saidTimer = 0; // the story showing its link to copy by hand, kept here so a live update redraws it
+const shareUrl = id => `${location.origin}/s/${encodeURIComponent(id)}`;
+const shareButton = a => `<button type="button" class="share" data-share="${esc(a.id)}" aria-label="Share this story">${SHARE_ICON}<b>Share</b></button><span class="share-said" role="status"></span>`;
+const shareLinkHTML = id => `<div class="reset-link glass" id="shareLink"><label for="shareUrl">Copy this link to share the story</label><div class="row2"><input id="shareUrl" readonly value="${esc(shareUrl(id))}"></div></div>`;
+async function shareStory(id) {
+  const url = shareUrl(id);
+  // The page may be redrawn while the share sheet or the copy is out, so look the message's place up each time
+  const say = t => { const s = $(".share-said"); if (s && S.article === id) s.textContent = t; };
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    try { await navigator.share({ title: S.full[id]?.headline, url }); return; }
+    catch (e) { if (e.name === "AbortError") return; } // closed without sharing; anything else falls back to copying
+  }
+  clearTimeout(saidTimer); say("");
+  let copied = true;
+  try { await navigator.clipboard.writeText(url); } catch (e) { copied = false; }
+  if (S.article !== id) return;
+  $("#shareLink")?.remove();
+  shareByHand = copied ? null : id;
+  if (copied) { say("Link copied"); saidTimer = setTimeout(() => say(""), 4000); return; }
+  $("#article .by-row")?.insertAdjacentHTML("afterend", shareLinkHTML(id));
+  const i = $("#shareUrl");
+  if (i) { i.focus(); i.select(); }
+}
+
 /** The article itself (shared by Developing and Articles views, and swapped in place on live updates). */
 function articleHTML(a) {
   const isNotice = a.kind === "notice";
@@ -43,15 +68,16 @@ function articleHTML(a) {
     ? src.label + (a.statusLabel ? " · " + esc(a.statusLabel) : "")
     : (developing ? "Developing · " : "") + (a.section && a.section !== "City Hall" ? esc(a.section) + " · " : "") + esc(a.area || "Halifax");
   const byline = `<p class="byline"><span>${a.author ? `<button type="button" class="by-link" data-user="${esc(a.author.id)}">${esc(a.author.name)}</button>, AI journalist · ` : ""}${storyDate(a.publishedAt)}${isNotice ? "" : ` · ${readTime(a)} min read`}${changed ? ` · Updated ${storyDate(a.lastUpdate)}, ${hm(a.lastUpdate)}` : ""}</span> <span>Written by AI from <a href="${esc(a.source)}" target="_blank" rel="noopener">${src.whose} ${doc}</a>${isNotice ? ", facts only" : ""}</span></p>`;
-  // Published articles get the like heart beside the byline. Notices don't: they're facts to act on, with no chat or
-  // comments, and a like count would read as an opinion about an emergency notice. Drafts aren't public yet.
-  const likable = a.kind === "article" && (a.stage === "developing" || a.stage === "archived");
+  // Published stories get Share beside the byline, and articles the like heart too. Notices have no heart: they're facts to
+  // act on, with no chat or comments, and a like count would read as an opinion about an emergency notice. Drafts aren't
+  // public yet, so they have neither.
+  const published = a.stage === "developing" || a.stage === "archived";
   return `
     <article>
       <div class="kicker${isNotice ? " notice" : ""}">${kicker}</div>
       <h1>${esc(a.headline)}</h1>
       ${a.dek ? `<p class="dek">${esc(a.dek)}</p>` : ""}
-      ${likable ? `<div class="by-row">${byline}${likeButton(a)}</div>` : byline}
+      ${published ? `<div class="by-row">${byline}<div class="by-acts">${isNotice ? "" : likeButton(a)}${shareButton(a)}</div></div>${shareByHand === a.id ? shareLinkHTML(a.id) : ""}` : byline}
       ${showUpdate ? `<div class="updated-banner"><b>Latest update</b> · ${esc(ago(a.lastUpdate))}: ${esc(a.updateNote)}</div>` : ""}
       ${newer ? `<button type="button" class="banner" data-article="${esc(newer.id)}"><b>There's a newer update.</b> <span>${esc(newer.headline)} →</span></button>` : ""}
       ${actions.length ? `<section class="todo"><h2>What to do</h2><ul>${actions.map(p => `<li>${linkify(p)}</li>`).join("")}</ul></section>` : ""}
@@ -78,6 +104,7 @@ async function fetchStory(id) {
 async function renderArticle() {
   const v = $("#article");
   const id = S.article;
+  shareByHand = null;
   v.classList.remove("wide");
   let a = S.full[id];
   if (!a) {
@@ -285,4 +312,4 @@ function wireComments() {
   }));
 }
 
-export { articleHTML, fetchStory, renderArticle, refreshArticleInPlace, storyClosed, wireStageTools, loadComments };
+export { articleHTML, fetchStory, renderArticle, refreshArticleInPlace, storyClosed, wireStageTools, loadComments, shareStory };
