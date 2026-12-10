@@ -17,6 +17,7 @@ import { modToolRoutes } from "./routes/mod-tools";
 import { pageStatsRoutes } from "./routes/page-stats";
 import { commentRoutes } from "./routes/comments";
 import { reviewRoutes } from "./routes/review";
+import { shareRoutes } from "./routes/share";
 export { ArticleRoom } from "./room";
 export { StatsHub } from "./stats";
 export { AdminApi } from "./routes/admin-api";
@@ -100,6 +101,9 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (url.pathname.startsWith("/telegram/")) return await telegramWebhook(req, env, url);
     const r = url.pathname.match(/^\/rooms\/([A-Za-z0-9_.~-]{1,200})\/ws$/);
     if (r) return await room(req, env, r[1]);
+    // Share links and story cards
+    const shared = await shareRoutes(req, env, url, ctx);
+    if (shared) return shared;
     return env.ASSETS.fetch(req);
   } catch (e) {
     console.error(e);
