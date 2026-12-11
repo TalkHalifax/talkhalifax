@@ -541,21 +541,23 @@ describe("dead subscriptions don't linger (NOT-1 D2)", () => {
     for (const s of subs.slice(1)) expect(await row(s.endpoint)).toBeNull();
   });
 
-  it("when nothing gets through, only 404 and 410 remove; 400, 403 and 413 count as failures", async () => {
+  // Issue #105: with nothing through at the service, a refusal no longer counts against the subscription either
+  it("when nothing gets through, only 404 and 410 remove; 400, 403 and 413 are reported as failed but not counted", async () => {
     await makeStory("weather-gale", notice);
     const subs = await withAnswers([404, 410, 400, 403, 413]);
     expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 0, failed: 3, removed: 2 });
     expect(await row(subs[0].endpoint)).toBeNull();
     expect(await row(subs[1].endpoint)).toBeNull();
-    for (const s of subs.slice(2)) expect(await row(s.endpoint)).toMatchObject({ failures: 1 });
+    for (const s of subs.slice(2)) expect(await row(s.endpoint)).toMatchObject({ failures: 0 });
   });
 
-  it("every delivery refused with 403, as a bad VAPID key would be, deletes no one", async () => {
+  // Issue #105: nothing at the service got through, so the fault is likely ours or its, and no one's failures go up
+  it("every delivery refused with 403, as a bad VAPID key would be, deletes no one and counts no failures", async () => {
     await makeStory("weather-gale", notice);
     const subs = await withAnswers([403, 403, 403, 403]);
     expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 0, failed: 4, removed: 0 });
     expect(await rowCount()).toBe(4);
-    for (const s of subs) expect(await row(s.endpoint)).toMatchObject({ failures: 1 });
+    for (const s of subs) expect(await row(s.endpoint)).toMatchObject({ failures: 0 });
   });
 
   it("an alert too big to send is refused before anything is fetched", async () => {
@@ -586,13 +588,14 @@ describe("a refusal is judged against its own push service (NOT-1 N2)", () => {
     replies.set(endpoint, answer);
   };
 
-  it("every delivery at one push service refused with 403, while another's get through, deletes no one at the first", async () => {
+  // Issue #105: a success at another service doesn't make the first's refusals count either
+  it("every delivery at one push service refused with 403, while another's get through, deletes and counts no one at the first", async () => {
     at("2026-01-15T17:00:00Z");
     await makeStory("weather-gale", notice);
     const refused = [await sub(1, 403), await sub(2, 403), await sub(3, 403)];
     const through = await sub(4, 201, PUSH_HOST_B);
     expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 1, failed: 3, removed: 0 });
-    for (const [i, s] of refused.entries()) expect(await row(s.endpoint)).toMatchObject({ failures: 1, last_sent_at: (i + 1) * 1000 });
+    for (const [i, s] of refused.entries()) expect(await row(s.endpoint)).toMatchObject({ failures: 0, last_sent_at: (i + 1) * 1000 });
     expect(await row(through.endpoint)).toMatchObject({ failures: 0, last_sent_at: Date.parse("2026-01-15T17:00:00Z") });
   });
 
@@ -633,6 +636,66 @@ describe("a refusal is judged against its own push service (NOT-1 N2)", () => {
     expect(r).toMatchObject({ sent: 1, failed: 1, removed: 0 });
     expect(sent.map(f => f.url)).toEqual([s.endpoint]);
     expect(await row("not a url")).toMatchObject({ failures: 1 });
+  });
+});
+
+describe("a push service that's down wipes no one (issue #105)", () => {
+  const notice = { kind: "notice", section: "Weather", headline: "Gale warning for Halifax", dek: "Winds gusting to 90 km/h tonight." };
+  /** Three subscribers at PUSH_HOST (one already at four failures, one short of MAX_FAILURES) all answering `answer`,
+   *  and one at PUSH_HOST_B that gets through, so each send reaches someone. */
+  const seed = async (answer: number | "throw") => {
+    const down = [await addSub(1), await addSub(2, ["weather"], { failures: 2 }), await addSub(3, ["weather"], { failures: 4 })];
+    for (const s of down) replies.set(s.endpoint, answer);
+    const up = await addSub(4, ["weather"], {}, PUSH_HOST_B);
+    return { down, up, before: [0, 2, 4] };
+  };
+  const fiveSends = async (expected: { sent: number; failed: number; removed: number }) => {
+    for (let i = 0; i < 5; i++) expect(await sendNotice(envOn, "weather-gale")).toMatchObject(expected);
+  };
+
+  it("five sends in a row where every delivery to one service gets a 503 leave its subscribers, failures unchanged", async () => {
+    await makeStory("weather-gale", notice);
+    const { down, up, before } = await seed(503);
+    await fiveSends({ sent: 1, failed: 3, removed: 0 });
+    expect(sent).toHaveLength(20);
+    for (const [i, s] of down.entries()) expect(await row(s.endpoint)).toMatchObject({ failures: before[i], last_sent_at: null });
+    expect(await row(up.endpoint)).toMatchObject({ failures: 0 });
+  });
+
+  it("five sends in a row where fetch throws for every delivery to one service leave its subscribers, failures unchanged", async () => {
+    await makeStory("weather-gale", notice);
+    const { down, up, before } = await seed("throw");
+    await fiveSends({ sent: 1, failed: 3, removed: 0 });
+    for (const [i, s] of down.entries()) expect(await row(s.endpoint)).toMatchObject({ failures: before[i], last_sent_at: null });
+    expect(await row(up.endpoint)).toMatchObject({ failures: 0 });
+  });
+
+  it("five sends in a row where every delivery is refused with 403 delete no one, and leave failures at 0", async () => {
+    await makeStory("weather-gale", notice);
+    const subs = [await addSub(1), await addSub(2), await addSub(3, ["weather"], {}, PUSH_HOST_B)];
+    for (const s of subs) replies.set(s.endpoint, 403);
+    await fiveSends({ sent: 0, failed: 3, removed: 0 });
+    expect(await rowCount()).toBe(3);
+    for (const s of subs) expect(await row(s.endpoint)).toMatchObject({ failures: 0 });
+  });
+
+  it("with one 201 and one 503 at the same service, the failing one goes up by 1", async () => {
+    await makeStory("weather-gale", notice);
+    const ok = await addSub(1), bad = await addSub(2, ["weather"], { failures: 1 });
+    replies.set(bad.endpoint, 503);
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 1, failed: 1, removed: 0 });
+    expect(await row(ok.endpoint)).toMatchObject({ failures: 0 });
+    expect(await row(bad.endpoint)).toMatchObject({ failures: 2 });
+  });
+
+  it("a service with a single subscriber in a send never counts its failure", async () => {
+    await makeStory("weather-gale", notice);
+    const only = await addSub(1, ["weather"], { failures: 3 });
+    replies.set(only.endpoint, 500);
+    const other = await addSub(2, ["weather"], {}, PUSH_HOST_B);
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 1, failed: 1, removed: 0 });
+    expect(await row(only.endpoint)).toMatchObject({ failures: 3 });
+    expect(await row(other.endpoint)).toMatchObject({ failures: 0 });
   });
 });
 
