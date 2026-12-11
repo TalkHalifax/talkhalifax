@@ -54,20 +54,19 @@ account.
 
 ## 3. Get the code
 
-Sign in to GitHub, make your own fork, and clone it:
+Sign in to GitHub and clone the repository:
 
 ```bash
 gh auth login
-gh repo fork TalkHalifax/talkhalifax --clone
+gh repo clone TalkHalifax/talkhalifax
 cd talkhalifax
 npm ci
 ```
 
-- **Why a fork:** you open pull requests from your fork into `TalkHalifax/talkhalifax`, and the editor reviews and
-  merges them. Every merge to `main` deploys to the live site, so only the editor merges.
-- **What `gh repo fork --clone` sets up:**
-  - `origin` is your fork, and `upstream` is TalkHalifax.
-  - To catch up: `git fetch upstream`, then `git merge upstream/main`.
+- **With write access** (team members): you push branches to `TalkHalifax/talkhalifax` and open pull requests there.
+- **Without it:** use `gh repo fork TalkHalifax/talkhalifax --clone` instead. Your fork becomes `origin` and TalkHalifax
+  becomes `upstream`, and your pull requests come from the fork.
+- **To catch up with `main`:** `git fetch origin`, then `git merge origin/main` (or `upstream/main` from a fork).
 
 ## 4. Run the site locally
 
@@ -120,8 +119,13 @@ memory.
 Read these once, in order: [VISION.md](VISION.md), [CLAUDE.md](../CLAUDE.md), [OPERATING-MODEL.md](OPERATING-MODEL.md),
 then [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) if you touch anything people see. The short version:
 
-- **Every change is a pull request into `main`,** and it passes the `check` job. The editor reviews and merges
-  everything that reaches production. No direct or force pushes.
+- **Every change is a pull request into `main`,** and it merges only once the `check` job passes on its last commit.
+  No direct or force pushes. GitHub enforces this.
+- **Every merge to `main` deploys to talkhalifax.ca.** Team members with write access may merge their **own** pull
+  requests once `check` passes and they've followed every rule below. Never merge someone else's pull request: the
+  editor merges everything else. Agents never merge; the guard refuses it.
+- **Before you merge:** run the four checks locally, exercise the change on your local site, and read your own diff.
+  If you're unsure, ask the editor to look first.
 - **One job, one number.** A job takes its pull request's number: open a draft pull request when you start, and use the
   number in the branch name (`site/154`), the commit messages (`#154: …`) and anything else about it. The live site's
   footer shows the deployed version as `v<number>`.
