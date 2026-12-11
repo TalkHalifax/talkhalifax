@@ -1271,6 +1271,238 @@ try {
     }
   }
 
+  // #142: share links (/s/<id>), story cards (/og/<id>-v<version>.png) and the Share button
+  {
+    const meta = (html, name) => html.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)">`))?.[1] ?? "";
+    const plain = async path => {
+      const r = await fetch(B + path, { redirect: "manual" });
+      return { status: r.status, type: r.headers.get("content-type") ?? "", location: r.headers.get("location") ?? "", body: await r.text() };
+    };
+
+    // Without JavaScript, as the sites that show link previews read it
+    for (const id of ["e2e-article", "e2e-notice"]) {
+      const { headline } = STORIES.find(s => s.id === id);
+      const r = await plain(`/s/${id}`);
+      const want = { description: "A dek", "og:type": "article", "og:site_name": "TalkHalifax", "og:url": `https://talkhalifax.ca/s/${id}`, "og:title": headline, "og:description": "A dek",
+        "og:image": `https://talkhalifax.ca/og/${id}-v1.png`, "og:image:type": "image/png", "og:image:width": "1200", "og:image:height": "630", "og:image:alt": headline, "twitter:card": "summary_large_image" };
+      const wrong = Object.keys(want).filter(k => meta(r.body, k) !== want[k]).map(k => `${k}: "${meta(r.body, k)}"`);
+      ok(r.status === 200 && r.type.includes("text/html") && !wrong.length, `share: /s/${id} has the story's preview tags without JavaScript`, `HTTP ${r.status}${wrong.length ? `; ${wrong.join(", ")}` : ""}`);
+      ok(r.body.includes(`<title>${headline} | TalkHalifax</title>`) && r.body.includes(`<link rel="canonical" href="https://talkhalifax.ca/s/${id}">`), `share: /s/${id} has the story's title and canonical link`);
+    }
+
+    // A draft answers exactly like an id that never existed
+    {
+      const [never, draft, noCard, draftCard] = await Promise.all(["/s/e2e-never", "/s/e2e-api-draft", "/og/e2e-never-v1.png", "/og/e2e-api-draft-v1.png"].map(plain));
+      ok(never.status === 302 && never.location === `${B}/` && JSON.stringify(draft) === JSON.stringify(never), "share: a missing story and a draft both go to Home", `${never.status} ${never.location}; ${draft.status} ${draft.location}`);
+      ok(noCard.status === 404 && JSON.stringify(draftCard) === JSON.stringify(noCard), "share: neither has a card", `${noCard.status}; ${draftCard.status}`);
+      const old = await plain("/og/e2e-article-v7.png");
+      ok(old.status === 302 && old.location === `${B}/og/e2e-article-v1.png`, "share: another version's card goes to the current one", `${old.status} ${old.location}`);
+    }
+
+    // In a browser context of its own, so its service worker and saved pages start empty
+    const ctx = await browser.createBrowserContext();
+    try {
+      // Stand-ins for the clipboard, which can refuse, and the share sheet, which stays open until e2eCloseSheet() cancels it.
+      // With no sheet, Share copies. With one, the page is told it's on a touch device.
+      const standIns = sheet => {
+        window.e2eCopies = [];
+        window.e2eShares = [];
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async t => {
+          window.e2eCopies.push(t);
+          if (window.e2eRefuseCopy) throw new Error("refused");
+        } } });
+        Object.defineProperty(navigator, "share", { configurable: true, value: sheet ? data => new Promise((_, cancel) => {
+          window.e2eShares.push(data);
+          window.e2eCloseSheet = () => cancel(new DOMException("closed", "AbortError"));
+        }) : undefined });
+        const real = window.matchMedia.bind(window);
+        if (sheet) window.matchMedia = q => real(q === "(pointer: coarse)" ? "all" : q);
+      };
+      // share: "copy" or "sheet" puts the stand-ins in
+      const open = async (path, { width = 1280, share } = {}) => {
+        const p = await ctx.newPage();
+        p.on("pageerror", e => errors.push(`${path}: ${e.message}`));
+        await p.setViewport({ width, height: width < 500 ? 812 : 900, isMobile: width < 500, hasTouch: width < 500 });
+        if (share) await p.evaluateOnNewDocument(standIns, share === "sheet");
+        const res = await p.goto(B + path, { waitUntil: "load" });
+        return { p, res };
+      };
+      const storyShown = (p, id, headline) => p.waitForFunction((hash, t) => location.hash === hash && document.getElementById("article")?.hidden === false && document.querySelector("#article h1")?.innerText === t, { timeout: 10000 }, `#article-${id}`, headline)
+        .then(() => "", () => "the story didn't open");
+      const where = p => p.evaluate(() => ({ href: location.href, title: document.title, canonical: document.querySelector('link[rel="canonical"]')?.href ?? "", entries: history.length }));
+
+      for (const id of ["e2e-article", "e2e-notice"]) {
+        const { headline } = STORIES.find(s => s.id === id);
+        // The same story by its usual address, for how many history entries one visit makes
+        const usual = await open(`/#article-${id}`);
+        const entries = (await where(usual.p)).entries;
+        await usual.p.close();
+        const { p } = await open(`/s/${id}`);
+        const why = await storyShown(p, id, headline);
+        const at = await where(p);
+        ok(!why && at.href === `${B}/#article-${id}`, `share: /s/${id} opens the story and ends at /#article-${id}`, why || at.href);
+        ok(!why && at.title === "TalkHalifax" && at.canonical === "https://talkhalifax.ca/" && at.entries === entries, `share: after /s/${id} opens, the title and canonical link are the site's, with no extra history entry`, why || JSON.stringify({ ...at, usual: entries }));
+        await p.close();
+      }
+
+      {
+        const { p } = await open("/s/e2e-never");
+        const why = await p.waitForFunction(() => document.getElementById("home")?.hidden === false, { timeout: 5000 }).then(() => "", () => "Home didn't show");
+        const path = await p.evaluate(() => location.pathname);
+        ok(!why && path === "/", "share: a missing story's link lands on Home", why || path);
+        await p.close();
+      }
+
+      const inControl = p => p.waitForFunction(() => !!navigator.serviceWorker?.controller, { timeout: 10000 }).then(() => "", () => "the service worker didn't take control");
+      // With the service worker in control: a share link never replaces the saved "/" page, and cards are never saved
+      {
+        const { p } = await open("/");
+        const controlled = () => inControl(p);
+        const saved = () => p.evaluate(async () => {
+          const names = await caches.keys(), shell = names.find(n => n.endsWith("-shell"));
+          const hit = shell ? await (await caches.open(shell)).match("/") : null;
+          const urls = [];
+          for (const n of names) for (const r of await (await caches.open(n)).keys()) urls.push(new URL(r.url));
+          // This site's only: Google's font files, saved too, also have addresses starting /s/
+          return { page: hit ? await hit.text() : "", shared: urls.filter(u => u.origin === location.origin && /^\/(s|og)\//.test(u.pathname)).map(u => u.pathname) };
+        });
+        let why = await controlled();
+        const before = await saved();
+        const res = await p.goto(`${B}/s/e2e-notice`, { waitUntil: "load" });
+        why = why || await controlled() || await storyShown(p, "e2e-notice", "A notice about a road");
+        // The card, loaded as a picture in the page
+        const size = await p.evaluate(src => new Promise(r => {
+          const i = new Image();
+          i.onload = () => r(`${i.naturalWidth}x${i.naturalHeight}`);
+          i.onerror = () => r("it didn't load");
+          i.src = src;
+        }), "/og/e2e-notice-v1.png");
+        ok(size === "1200x630", "share: the card loads as a 1200x630 picture", size);
+        // A deliberate pause, not a wait for data: it gives a wrong save time to happen, so finding none proves none was made
+        await wait(300);
+        const after = await saved();
+        ok(!why && res?.fromServiceWorker() === true && before.page.includes("<title>TalkHalifax</title>") && after.page === before.page, `share: a share link through the service worker leaves the saved "/" page alone`, why || `from the service worker: ${res?.fromServiceWorker()}; saved page ${before.page.length} then ${after.page.length} characters`);
+        ok(!why && after.shared.length === 0, "share: share links and cards are never saved", why || after.shared.join(", "));
+        await p.close();
+      }
+
+      // Offline, the /s/ link of a story read before opens it. Going offline takes two calls: the page's own, and one for the
+      // service worker, whose requests the page's doesn't stop. Only the network's copy of /s/ has preview tags, so a page
+      // without them is the saved one.
+      {
+        const { p } = await open("/");
+        let why = await inControl(p), worker = null, tags = true;
+        try {
+          await p.evaluate(() => { location.hash = "#article-e2e-article"; });
+          why = why || await storyShown(p, "e2e-article", "A story that has settled");
+          const target = await ctx.waitForTarget(t => t.type() === "service_worker" && t.url() === `${B}/sw.js`, { timeout: 5000 });
+          worker = await target.createCDPSession();
+          await worker.send("Network.enable");
+          await worker.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+          await p.setOfflineMode(true);
+          await p.goto(`${B}/s/e2e-article`, { waitUntil: "load" });
+          why = why || await storyShown(p, "e2e-article", "A story that has settled");
+          tags = await p.evaluate(() => !!document.querySelector('meta[property="og:title"]'));
+        } catch (e) { why = why || String(e?.message ?? e).split("\n")[0]; }
+        ok(!why && !tags, "share: offline, the /s/ link of a story read before opens it", why || (tags ? "the page came from the network, so this wasn't offline" : ""));
+        await p.setOfflineMode(false).catch(() => {});
+        await worker?.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }).catch(() => {});
+        await worker?.detach().catch(() => {});
+        await p.close();
+      }
+
+      const saysCopied = p => p.waitForFunction(() => document.querySelector(".share-said")?.textContent === "Link copied", { timeout: 3000 }).then(() => "", () => "it didn't say Link copied");
+      const refuseCopy = p => p.evaluate(() => { window.e2eRefuseCopy = true; });
+
+      // The Share button, with no share sheet
+      {
+        const { p } = await open("/#article-e2e-article", { share: "copy" });
+        const link = `${B}/s/e2e-article`;
+        let why = await storyShown(p, "e2e-article", "A story that has settled") || await tryClick(p, '[data-share="e2e-article"]') || await saysCopied(p);
+        const copied = await p.evaluate(() => window.e2eCopies.join(", "));
+        ok(!why && copied === link, "share: the Share button copies the /s/ link and says so", why || copied);
+        await refuseCopy(p);
+        why = await tryClick(p, '[data-share="e2e-article"]');
+        why = why || await p.waitForSelector("#shareUrl", { visible: true, timeout: 5000 }).then(() => "", () => "#shareUrl didn't show");
+        const shown = await p.evaluate(() => document.getElementById("shareUrl")?.value ?? "");
+        ok(!why && shown === link, "share: when copying fails, the link shows, to copy by hand", why || shown);
+        await p.close();
+      }
+
+      // A developing story, and a redraw of it: refreshArticleInPlace, from the page's own module, is what a live update calls
+      {
+        const { p } = await open("/#article-e2e-developing", { share: "copy" });
+        const link = `${B}/s/e2e-developing`, SHARE = '[data-share="e2e-developing"]';
+        const redraw = () => p.evaluate(async () => {
+          const { refreshArticleInPlace } = await import(`${location.origin}/views/article.js`);
+          const before = document.querySelector("#article article");
+          await refreshArticleInPlace("e2e-developing");
+          const i = document.getElementById("shareUrl");
+          return { redrawn: !!before && !before.isConnected && !!document.querySelector("#article article"), said: document.querySelector(".share-said")?.textContent ?? "",
+            focused: !!i && document.activeElement === i, selected: i ? i.value.slice(i.selectionStart, i.selectionEnd) : "" };
+        });
+        // The docked chat is fixed on the right, and the article makes room for it with a .28s padding transition, so until that
+        // ends Share is under the chat and moving. Wait for the article to stop moving and for Share to be what's at its centre.
+        const settled = () => p.waitForFunction(sel => {
+          const b = document.querySelector(sel);
+          if (!b || ["article", "chat"].some(id => document.getElementById(id)?.getAnimations().length)) return false;
+          b.scrollIntoView({ block: "center" });
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        }, { timeout: 5000 }, SHARE).then(() => "", () => "Share didn't settle clear of the chat");
+        let why = await storyShown(p, "e2e-developing", "A story still developing") || await settled() || await tryClick(p, SHARE) || await saysCopied(p);
+        const copied = await p.evaluate(() => window.e2eCopies.join(", "));
+        ok(!why && copied === link, "share: Share works on a developing story", why || copied);
+        const said = await redraw();
+        ok(!why && said.redrawn && said.said === "Link copied", "share: Link copied survives a redraw of the story", why || JSON.stringify(said));
+        await refuseCopy(p);
+        why = await tryClick(p, SHARE);
+        why = why || await p.waitForFunction(() => document.activeElement?.id === "shareUrl", { timeout: 5000 }).then(() => "", () => "#shareUrl didn't get focus");
+        const field = await redraw();
+        ok(!why && field.redrawn && field.focused && field.selected === link, "share: the link to copy by hand keeps focus and its selected text through a redraw", why || JSON.stringify(field));
+        await p.close();
+      }
+
+      // A share sheet that stays open: a second tap does nothing, and once the sheet is cancelled Share works again
+      {
+        const { p } = await open("/#article-e2e-article", { width: 375, share: "sheet" });
+        const SHARE = '[data-share="e2e-article"]';
+        const calls = () => p.evaluate(() => ({ shares: window.e2eShares, copies: window.e2eCopies.length, byHand: !!document.getElementById("shareUrl") }));
+        let why = await storyShown(p, "e2e-article", "A story that has settled") || await tryClick(p, SHARE) || await tryClick(p, SHARE);
+        // A deliberate pause, not a wait for data: it gives a second share or a copy time to happen, so seeing none proves none did
+        await wait(300);
+        const two = await calls();
+        ok(!why && two.shares.length === 1 && two.shares[0].url === `${B}/s/e2e-article` && two.shares[0].title === "A story that has settled" && two.copies === 0, "share: two quick taps open one share sheet, with the headline and link, and copy nothing", why || JSON.stringify(two));
+        await p.evaluate(() => window.e2eCloseSheet?.());
+        why = why || await tryClick(p, SHARE);
+        why = why || await p.waitForFunction(() => window.e2eShares.length === 2, { timeout: 5000 }).then(() => "", () => "the share sheet didn't open again");
+        const again = await calls();
+        ok(!why && again.shares.length === 2 && again.copies === 0 && !again.byHand, "share: after a cancelled share, Share opens the sheet again and nothing was copied", why || JSON.stringify(again));
+        await p.close();
+      }
+
+      // On a phone, a notice's "Link copied" is clear of every line of the byline's text
+      {
+        const { p } = await open("/#article-e2e-notice", { width: 375, share: "copy" });
+        const why = await storyShown(p, "e2e-notice", "A notice about a road") || await p.evaluate(() => document.fonts.ready.then(() => "")) || await tryClick(p, '[data-share="e2e-notice"]') || await saysCopied(p);
+        const at = await p.evaluate(() => {
+          const said = document.querySelector(".share-said")?.getBoundingClientRect(), byline = document.querySelector("#article .byline");
+          if (!said || !byline) return null;
+          const lines = [], walk = document.createTreeWalker(byline, NodeFilter.SHOW_TEXT);
+          while (walk.nextNode()) {
+            const range = document.createRange();
+            range.selectNodeContents(walk.currentNode);
+            lines.push(...[...range.getClientRects()].filter(r => r.width > 0 && r.height > 0));
+          }
+          const box = r => ({ left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) });
+          return { width: said.width, said: box(said), lines: lines.length, over: lines.filter(r => r.left < said.right && r.right > said.left && r.top < said.bottom && r.bottom > said.top).map(box) };
+        });
+        ok(!why && !!at && at.width > 0 && at.lines > 0 && at.over.length === 0, "share: at 375px, a notice's Link copied doesn't overlap the byline", why || JSON.stringify(at));
+        await p.close();
+      }
+    } finally { await ctx.close().catch(() => {}); }
+  }
+
   ok(!errors.length, "no script errors", errors.slice(0, 5).join("; "));
 
   // An open page reports its anonymous counts

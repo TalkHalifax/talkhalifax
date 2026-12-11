@@ -5,7 +5,7 @@
   "account_id": "5b365e1eb102c26b07e110dae02fbfa9",
   "main": "src/index.ts",
   // newsroom/guidelines.md is bundled as text so agents can read it through the MCP get_guidelines tool
-  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }],
+  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }, { "type": "Data", "globs": ["**/*.woff2"], "fallthrough": true }],
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
 

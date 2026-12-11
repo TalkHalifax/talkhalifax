@@ -5,7 +5,7 @@ import { room, renderComposer, leaveRoom, connectRoom, showChatError } from "./c
 import { renderBanners, renderHome } from "./views/home.js";
 import { renderArticles } from "./views/articles.js";
 import { allNotices, renderNotices } from "./views/notices.js";
-import { articleHTML, fetchStory, renderArticle, wireStageTools, loadComments } from "./views/article.js";
+import { articleHTML, fetchStory, renderArticle, wireStageTools, loadComments, shareStory } from "./views/article.js";
 import { renderUser } from "./views/user.js";
 import { renderReset } from "./views/reset.js";
 import { renderProfile } from "./views/profile.js";
@@ -331,6 +331,8 @@ document.addEventListener("click", e => {
   // A heart first, so liking never opens the story
   const l = e.target.closest("[data-like]");
   if (l) { e.preventDefault(); toggleLike(l); return; }
+  const sh = e.target.closest("[data-share]");
+  if (sh) { shareStory(sh.dataset.share); return; }
   const a = e.target.closest("[data-article]");
   if (a) { e.preventDefault(); return goTo("article-" + a.dataset.article); }
   const p = e.target.closest("[data-user]");
@@ -498,10 +500,17 @@ document.getElementById("sfInstallBtn").addEventListener("click", async () => {
   installPrompt = null; showInstall();
 });
 
-show(location.hash.slice(1) || "home");
+// A share link (/s/<id>) is this same page with the story's own title and preview tags: open the story at its usual address
+const shared = /^\/s\/([A-Za-z0-9_.~-]{1,200})$/.exec(location.pathname);
+if (shared) {
+  document.title = "TalkHalifax";
+  $('link[rel="canonical"]')?.setAttribute("href", "https://talkhalifax.ca/"); // as index.html has it
+  try { history.replaceState(null, "", "/#article-" + shared[1]); } catch (e) {}
+}
+show(shared ? "article-" + shared[1] : location.hash.slice(1) || "home");
 Promise.all([loadMe(), loadStories(), loadAlerts(), loadWeather()]);
 // Home numbers ("2 here now", message counts) refresh while the page is visible
 setInterval(() => { if (!document.hidden && (S.current === "home" || S.current === "articles" || S.current === "notices")) loadStories(); }, 20000);
 setInterval(() => { if (!document.hidden) { loadAlerts(); loadWeather(); } }, 10 * 60000);
 
-export { $, esc, linkify, fmt, hm, shortDate, fullDate, ago, S, reported, PERSON_SVG, hue, avatar, tms, loadingMsg, reducedMotion, chatHidden, setChatHidden, applyChatState, wireChat, back, lazy, openAlerts, goTo, loadStories, loadMe, HEART_SVG, likeLabel, likeButton, showNote };
+export { $, esc, linkify, fmt, hm, shortDate, fullDate, ago, S, reported, PERSON_SVG, hue, avatar, tms, loadingMsg, reducedMotion, chatHidden, setChatHidden, applyChatState, wireChat, back, lazy, openAlerts, goTo, loadStories, loadMe, HEART_SVG, likeLabel, likeButton, showNote, SHARE_ICON };

@@ -1,4 +1,4 @@
-import { $, esc, linkify, fmt, hm, fullDate, ago, S, reported, avatar, applyChatState, wireChat, back, lazy, loadStories, likeButton } from "../app.js";
+import { $, esc, linkify, fmt, hm, fullDate, ago, S, reported, avatar, applyChatState, wireChat, back, lazy, loadStories, likeButton, SHARE_ICON } from "../app.js";
 import { getJSON, sendReport } from "../api.js";
 import { renderComposer, leaveRoom, connectRoom } from "../chat.js";
 
@@ -25,6 +25,46 @@ const readTime = a => Math.max(1, Math.round([...a.body, ...(a.actions || []), .
 /** A line of a story's text: a string starting "## " is a subheading. */
 const bodyLine = p => p.startsWith("## ") ? `<h2>${esc(p.slice(3))}</h2>` : `<p>${linkify(p)}</p>`;
 
+// ---------- Share: the story's /s/ link, by the share sheet on touch devices, otherwise copied ----------
+// The stories showing "Link copied" and the link to copy by hand, kept here so a live update redraws them
+let shareSaid = null, shareByHand = null, saidTimer = 0;
+let sharing = false; // a share or copy is still out, so a tap can't fire twice
+const shareUrl = id => `${location.origin}/s/${encodeURIComponent(id)}`;
+// Redrawn with "Link copied" already in it, the message has no role, so it isn't announced again; sayCopied puts the role back
+const shareButton = a => `<button type="button" class="share" data-share="${esc(a.id)}" aria-label="Share this story">${SHARE_ICON}<b>Share</b></button>${shareSaid === a.id ? `<span class="share-said">Link copied</span>` : `<span class="share-said" role="status"></span>`}`;
+const shareLinkHTML = id => `<div class="reset-link glass" id="shareLink"><label for="shareUrl">Copy this link to share the story</label><div class="row2"><input id="shareUrl" readonly value="${esc(shareUrl(id))}"></div></div>`;
+/** Says "Link copied" for 4 s, or clears it (null). The page may have been redrawn, so its place is looked up each time. */
+function sayCopied(id) {
+  clearTimeout(saidTimer);
+  shareSaid = id;
+  if (id) saidTimer = setTimeout(sayCopied, 4000, null);
+  const s = $(".share-said");
+  if (s) { s.setAttribute("role", "status"); s.textContent = id ? "Link copied" : ""; }
+}
+const shareUrlFocused = () => document.activeElement?.id === "shareUrl";
+function selectShareUrl(options) { const i = $("#shareUrl"); if (i) { i.focus(options); i.select(); } }
+async function shareStory(id) {
+  if (sharing) return;
+  sharing = true;
+  try { await shareOrCopy(id); } finally { sharing = false; }
+}
+async function shareOrCopy(id) {
+  const url = shareUrl(id);
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    try { await navigator.share({ title: S.full[id]?.headline, url }); return; }
+    catch (e) { if (e.name === "AbortError") return; } // closed without sharing; anything else falls back to copying
+  }
+  sayCopied(null);
+  let copied = true;
+  try { await navigator.clipboard.writeText(url); } catch (e) { copied = false; }
+  if (S.article !== id) return;
+  $("#shareLink")?.remove();
+  shareByHand = copied ? null : id;
+  if (copied) return sayCopied(id);
+  $("#article .by-row")?.insertAdjacentHTML("afterend", shareLinkHTML(id));
+  selectShareUrl();
+}
+
 /** The article itself (shared by Developing and Articles views, and swapped in place on live updates). */
 function articleHTML(a) {
   const isNotice = a.kind === "notice";
@@ -43,15 +83,16 @@ function articleHTML(a) {
     ? src.label + (a.statusLabel ? " · " + esc(a.statusLabel) : "")
     : (developing ? "Developing · " : "") + (a.section && a.section !== "City Hall" ? esc(a.section) + " · " : "") + esc(a.area || "Halifax");
   const byline = `<p class="byline"><span>${a.author ? `<button type="button" class="by-link" data-user="${esc(a.author.id)}">${esc(a.author.name)}</button>, AI journalist · ` : ""}${storyDate(a.publishedAt)}${isNotice ? "" : ` · ${readTime(a)} min read`}${changed ? ` · Updated ${storyDate(a.lastUpdate)}, ${hm(a.lastUpdate)}` : ""}</span> <span>Written by AI from <a href="${esc(a.source)}" target="_blank" rel="noopener">${src.whose} ${doc}</a>${isNotice ? ", facts only" : ""}</span></p>`;
-  // Published articles get the like heart beside the byline. Notices don't: they're facts to act on, with no chat or
-  // comments, and a like count would read as an opinion about an emergency notice. Drafts aren't public yet.
-  const likable = a.kind === "article" && (a.stage === "developing" || a.stage === "archived");
+  // Published stories get Share beside the byline, and articles the like heart too. Notices have no heart: they're facts to
+  // act on, with no chat or comments, and a like count would read as an opinion about an emergency notice. Drafts aren't
+  // public yet, so they have neither.
+  const published = a.stage === "developing" || a.stage === "archived";
   return `
     <article>
       <div class="kicker${isNotice ? " notice" : ""}">${kicker}</div>
       <h1>${esc(a.headline)}</h1>
       ${a.dek ? `<p class="dek">${esc(a.dek)}</p>` : ""}
-      ${likable ? `<div class="by-row">${byline}${likeButton(a)}</div>` : byline}
+      ${published ? `<div class="by-row">${byline}<div class="by-acts">${isNotice ? "" : likeButton(a)}${shareButton(a)}</div></div>${shareByHand === a.id ? shareLinkHTML(a.id) : ""}` : byline}
       ${showUpdate ? `<div class="updated-banner"><b>Latest update</b> · ${esc(ago(a.lastUpdate))}: ${esc(a.updateNote)}</div>` : ""}
       ${newer ? `<button type="button" class="banner" data-article="${esc(newer.id)}"><b>There's a newer update.</b> <span>${esc(newer.headline)} →</span></button>` : ""}
       ${actions.length ? `<section class="todo"><h2>What to do</h2><ul>${actions.map(p => `<li>${linkify(p)}</li>`).join("")}</ul></section>` : ""}
@@ -75,9 +116,11 @@ async function fetchStory(id) {
   return a;
 }
 
-async function renderArticle() {
+/** keepLink: a live update, not a visit, so a link shown to copy by hand stays. */
+async function renderArticle(keepLink = false) {
   const v = $("#article");
   const id = S.article;
+  if (!keepLink) shareByHand = null;
   v.classList.remove("wide");
   let a = S.full[id];
   if (!a) {
@@ -156,7 +199,9 @@ async function refreshArticleInPlace(id) {
   try { a = await fetchStory(id); } catch (e) { return; }
   const col = $("#articleCol");
   if (S.current !== "article" || S.article !== id || !col) return;
+  const linkFocused = shareUrlFocused();
   col.innerHTML = back(a) + articleHTML(a);
+  if (linkFocused) selectShareUrl({ preventScroll: true });
   wireStageTools();
   const art = col.querySelector("article");
   if (art) { art.classList.remove("flash-update"); void art.offsetWidth; art.classList.add("flash-update"); }
@@ -166,7 +211,11 @@ async function refreshArticleInPlace(id) {
 async function storyClosed(id) {
   leaveRoom();
   delete S.full[id];
-  if (S.current === "article" && S.article === id) { await renderArticle(); }
+  if (S.current !== "article" || S.article !== id) return;
+  const linkFocused = shareUrlFocused();
+  await renderArticle(true);
+  // Only if focus hasn't gone anywhere else while the story loaded
+  if (linkFocused && document.activeElement === document.body) selectShareUrl({ preventScroll: true });
 }
 
 function wireStageTools() {
@@ -285,4 +334,4 @@ function wireComments() {
   }));
 }
 
-export { articleHTML, fetchStory, renderArticle, refreshArticleInPlace, storyClosed, wireStageTools, loadComments };
+export { articleHTML, fetchStory, renderArticle, refreshArticleInPlace, storyClosed, wireStageTools, loadComments, shareStory };

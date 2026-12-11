@@ -17,6 +17,7 @@ import { modToolRoutes } from "./routes/mod-tools";
 import { pageStatsRoutes } from "./routes/page-stats";
 import { commentRoutes } from "./routes/comments";
 import { reviewRoutes } from "./routes/review";
+import { shareRoutes } from "./routes/share";
 export { ArticleRoom } from "./room";
 export { StatsHub } from "./stats";
 export { AdminApi } from "./routes/admin-api";
@@ -79,10 +80,14 @@ async function watchCron(env: Env, results: (readonly [string, PromiseSettledRes
 const OTHER_DOMAINS = /^(www\.talkhalifax\.ca|(www\.)?talkhalifax\.(com|org))$/;
 const OLD_HOST = "talkhalifax.alexwmmolloy.workers.dev";
 const BACKEND = /^\/(api|auth|mcp|telegram|rooms)(\/|$)/;
+// Share links and story cards leave the old address for every reader, script or browser: the Cache API may keep nothing on
+// workers.dev, so a card there could be drawn again on every request. A host ending in "." is the same host.
+const SHARED = /^\/(s|og)\//;
 function redirectToSite(req: Request, url: URL) {
   if (req.method !== "GET" && req.method !== "HEAD") return null;
   const to = SITE + url.pathname + url.search;
   if (OTHER_DOMAINS.test(url.hostname)) return Response.redirect(to, 301);
+  if (url.hostname.replace(/\.$/, "") === OLD_HOST && SHARED.test(url.pathname)) return Response.redirect(to, 302);
   if (url.hostname === OLD_HOST && req.headers.get("sec-fetch-mode") === "navigate" && !BACKEND.test(url.pathname)) return Response.redirect(to, 302);
   return null;
 }
@@ -100,6 +105,9 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (url.pathname.startsWith("/telegram/")) return await telegramWebhook(req, env, url);
     const r = url.pathname.match(/^\/rooms\/([A-Za-z0-9_.~-]{1,200})\/ws$/);
     if (r) return await room(req, env, r[1]);
+    // Share links and story cards
+    const shared = await shareRoutes(req, env, url, ctx);
+    if (shared) return shared;
     return env.ASSETS.fetch(req);
   } catch (e) {
     console.error(e);

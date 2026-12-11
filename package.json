@@ -16,6 +16,12 @@
     "agents:promote": "node scripts/promote-agent-drafts.mjs",
     "drafts:promote": "node scripts/promote-protected-drafts.mjs"
   },
+  "dependencies": {
+    "@fontsource/inter": "5.3.1",
+    "@fontsource/inter-tight": "5.3.1",
+    "@fontsource/jetbrains-mono": "5.3.1",
+    "@resvg/resvg-wasm": "2.6.2"
+  },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.6.0",
     "@cloudflare/workers-types": "5.20261104.1",

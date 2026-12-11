@@ -148,19 +148,23 @@ header .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-cont
 .lc-open:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
 .lc-stamp { grid-area: stamp; justify-self: end; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--f-body); font-size: 13px; font-weight: 600; line-height: 20px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lc-counts { grid-area: counts; justify-self: end; display: inline-flex; align-items: center; column-gap: 16px; height: 20px; }
-/* The like heart, on Latest cards and the story page: 20px to see, 44px to tap (the padding and negative margin cancel) */
-.like { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 12px 8px; margin: -12px -8px; line-height: 20px; color: var(--ink-muted); }
-.like svg, .cmts svg { flex: none; display: block; }
-.like b, .cmts b { font-family: var(--f-body); font-size: 12.5px; font-weight: 600; line-height: 20px; font-variant-numeric: tabular-nums; }
+/* The like heart, on Latest cards and the story page, and the story page's Share button: 20px to see, 44px to tap (the
+   padding and negative margin cancel) */
+.like, .share { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 12px 8px; margin: -12px -8px; line-height: 20px; color: var(--ink-muted); }
+.like svg, .share svg, .cmts svg { flex: none; display: block; }
+.like b, .share b, .cmts b { font-family: var(--f-body); font-size: 12.5px; font-weight: 600; line-height: 20px; font-variant-numeric: tabular-nums; }
 .like[aria-pressed="true"] { color: var(--accent); }
 .like[aria-pressed="true"] svg, .like[aria-pressed="true"] svg * { fill: currentColor; }
-.like:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
+.share:hover { color: var(--ink); }
+.like:focus-visible, .share:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
 .latest-card .like { position: relative; z-index: 1; }
 .cmts { display: inline-flex; align-items: center; gap: 5px; line-height: 20px; color: var(--ink-muted); }
-/* Story page: the byline with the heart beside it */
+/* Story page: the byline with the heart and Share beside it. "Link copied" shows under Share, beside the byline's second
+   line, so nothing moves */
 .by-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 0 0 20px; }
 .by-row .byline { margin: 0; min-width: 0; }
-.by-row .like { flex: none; }
+.by-acts { position: relative; flex: none; display: flex; justify-content: flex-end; gap: 16px; min-width: 80px; } /* room for "Link copied" (about 70px) where Share is alone */
+.share-said { position: absolute; top: 24px; right: 0; pointer-events: none; font-size: 12.5px; font-weight: 600; line-height: 20px; white-space: nowrap; color: var(--ink); }
 /* Phone: the headline above, the stamp and counts in one row below. 12 + 44 + 6 + 20 + 12 + 1 = 95px */
 @media (max-width: 560px) {
   .latest-card { grid-template-rows: 44px 20px; grid-template-areas: "title title" "stamp counts"; gap: 6px 12px; height: 95px; }
@@ -619,7 +623,7 @@ header .wx:not([hidden]) + .hnav { margin-left: 0; }
 .reset-link { display: flex; flex-direction: column; gap: 8px; border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; max-width: 560px; }
 .reset-link label { font-size: 13px; font-weight: 600; }
 .reset-link .row2 { display: flex; gap: 8px; }
-.reset-link input { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--ink-faint); background: var(--field); border-radius: var(--radius-s); padding: 0 12px; font: inherit; font-family: var(--f-mono); font-size: 13px; }
+.reset-link input { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--ink-faint); background: var(--field); border-radius: var(--radius-s); padding: 0 12px; font: inherit; font-family: var(--f-mono); font-size: 16px; }
 .reset-link small { font-size: 12.5px; color: var(--muted); }
 .setting-more { border-bottom: 1px solid var(--line); padding: 12px 0; }
 .setting-more summary { cursor: pointer; font-size: 15px; }
