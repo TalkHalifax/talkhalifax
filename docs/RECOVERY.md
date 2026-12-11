@@ -15,8 +15,8 @@ allows.
 ## What can and can't be restored
 
 - **D1 (stories, users, sessions, comments, leads, reports, push subscriptions, stats, the `message_index` copy of
-  chat text):** Time Travel can restore the whole database to any minute in the last 30 days (Workers Paid) or 7 days
-  (Workers Free). Always on, free. https://developers.cloudflare.com/d1/reference/time-travel/
+  chat text):** Time Travel can restore the whole database to any minute in the last 30 days on Workers Paid, the account's plan
+  (confirmed Dec. 10, 2026; 7 days on Workers Free). Always on, free. https://developers.cloudflare.com/d1/reference/time-travel/
 - **Live chat rooms (Durable Objects):** not covered. No restore exists today. Chat text is still in D1's
   `message_index`.
 - **StatsHub:** nothing to restore. It loses at most about 10 minutes of counts.
