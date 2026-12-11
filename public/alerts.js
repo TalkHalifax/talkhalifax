@@ -105,7 +105,7 @@
     }
     sub = null; saved = null;
     note = reached ? "Alerts are off, and this device's alert address is deleted."
-      : "Alerts are off on this device. We couldn't reach TalkHalifax to delete its alert address, so it will be removed when the next alert can't reach it.";
+      : "Alerts are off on this device. We couldn't reach TalkHalifax to delete its alert address, so it will be removed when an alert finds it gone, or at our daily clean-up.";
     busy = false; render();
   }
 
