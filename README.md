@@ -1,105 +1,213 @@
 # TalkHalifax
 
-Halifax news, rewritten as short articles with a live chat in each one. Runs on Cloudflare Workers.
+An always-on Halifax newsroom. TalkHalifax is a Cloudflare Worker site where agents turn official releases into short
+stories, each with a live chat.
 
-**New here?** Start with [getting started](docs/GETTING-STARTED.md): tools for macOS or Windows, cloning, running the site and how we work.
+Live at https://talkhalifax.ca.
 
-**Docs:** [vision](docs/VISION.md) · [the platform today](docs/PLATFORM.md) · [operating model and agents](docs/OPERATING-MODEL.md) · [design system](docs/DESIGN-SYSTEM.md) · [roadmap](docs/ROADMAP.md) · [tech debt](docs/TECH-DEBT.md) · [working rules for agents](CLAUDE.md)
+## Docs
 
-- `public/`: the page, served as static assets with no build step: `index.html`, `styles.css` (the design tokens and all the CSS), and `app.js`, an ES module that loads `api.js`, `chat.js` and one module per view in `views/`
-- `src/index.ts`: the Worker: routing for `/api/*`, `/auth/*` and `/rooms/<story>/ws`, security headers, and a 30-minute cron for weather and weather warnings, story stages and clean-up
-- `src/routes/`: the site's own `/api/*` handlers, one module per area (`me`, `stories`, `users`, `reports`, `mod-tools`, `comments`, `review`, `page-stats`), called in order by `src/index.ts`
-- `src/alerts.ts`: Environment Canada weather warnings for the banners and Notices, shown as posted with links (not rewritten)
-- `src/transit.ts` and `public/transit.js`: the live Transit map (Halifax Transit's real-time feeds). A GitHub Action (`.github/workflows/transit.yml`) builds the map's data for Halifax Transit's next schedule on a branch and opens an issue; merging its pull request deploys it
-- `src/events.ts` and `public/events.js`: the Events tab, from Halifax Public Libraries' events feed (the next two weeks). The feed refuses Cloudflare, so [.github/workflows/events.yml](.github/workflows/events.yml) runs `scripts/fetch-events.mjs` every 6 hours, started by the Worker's cron, and posts it to the site
-- `src/push.ts`, `public/alerts.js` and `public/sw.js`: push alerts for urgent notices (sent only when the editor taps "Send alert" on Telegram), and the service worker that also keeps the app readable offline. `public/manifest.webmanifest` and `public/icons/` make it installable
-- `src/room.ts`: `ArticleRoom`, one Durable Object per story, holding its chat history, presence and typing
-- `src/auth.ts`: sessions (HttpOnly cookie), Google sign-in, and a localhost-only dev sign-in
-- `src/stats.ts` and `public/stats.js`: anonymous counts of who has the site open and which stories are shown and opened, for the admin site's charts
-- `src/routes/admin-api.ts`: `AdminApi`, the private entrypoint the admin site reads through. The admin site itself lives in its own repo, [TalkHalifax/talkhalifax-admin](https://github.com/TalkHalifax/talkhalifax-admin) (see below)
-- `migrations/`: the D1 schema. `scripts/articles/` plus `scripts/build-seed.mjs` load the current stories.
+- [docs/VISION.md](docs/VISION.md): why it exists, and the principles every change is judged against
+- [docs/PLATFORM.md](docs/PLATFORM.md): everything that exists today, file by file
+- [docs/OPERATING-MODEL.md](docs/OPERATING-MODEL.md): the agent team, schedules and Telegram
+- [docs/DESIGN-SYSTEM.md](docs/DESIGN-SYSTEM.md): tokens, components, layout
+- [docs/ROADMAP.md](docs/ROADMAP.md): what is next
+- [docs/TECH-DEBT.md](docs/TECH-DEBT.md): what we owe
+- [docs/RECOVERY.md](docs/RECOVERY.md): backing up and restoring the database
+- [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md): the long version of setup and how we work
+- [newsroom/guidelines.md](newsroom/guidelines.md): how stories are written (agents read it every run)
+- [CLAUDE.md](CLAUDE.md): the working rules for agents in this repo
 
-## Run locally
+## Quick setup
+
+Everything runs on your own machine. You don't need a Cloudflare account, a secret or access to the live site. For
+the long version, with Claude Code and the team's ways of working, see [GETTING-STARTED](docs/GETTING-STARTED.md).
+
+### Prerequisites
+
+| | macOS | Windows |
+|---|---|---|
+| Node 22 (CI uses 22) | `brew install node@22`, then `brew link --overwrite node@22` | [Node.js 22 LTS](https://nodejs.org) |
+| git | `brew install git` | [Git for Windows](https://git-scm.com/download/win) (includes Git Bash) |
+| GitHub CLI | `brew install gh` | [GitHub CLI](https://cli.github.com) |
+| A browser for the tests | Chrome: `brew install --cask google-chrome` | Chrome or Edge |
+
+- **macOS: use Homebrew's Node, not nvm.** The agent guard runs `node` from a hook. The Claude desktop app doesn't load
+  your shell profile, so it may not find a Node that only nvm puts on your PATH, and then every tool call is refused.
+- **Browser tests** look for Chrome in its usual place (on Windows, Edge too), or wherever `CHROME_PATH` points. On
+  macOS they look only for Chrome.
+- **Windows: keep the project in a short folder**, such as `C:\talkhalifax`. Local D1 fails with `SQLITE_CANTOPEN` once
+  a path passes 260 characters. If you can't move it, use `--persist-to` (below).
+
+### Clone and run
 
 ```bash
-npm install
+gh auth login
+gh repo clone TalkHalifax/talkhalifax
+cd talkhalifax
+npm ci
+```
+
+Create `.dev.vars` in the project folder. Git ignores it, and it's used only locally. It turns on **Dev sign-in**, which
+works only on localhost.
+
+macOS, or Git Bash on Windows:
+
+```bash
+printf 'DEV_LOGIN=1\n' > .dev.vars
+```
+
+PowerShell on Windows (writes UTF-8 with no BOM and an LF line ending):
+
+```powershell
+[IO.File]::WriteAllText("$PWD\.dev.vars", "DEV_LOGIN=1`n")
+```
+
+Or create the file in your editor with the single line `DEV_LOGIN=1`.
+
+Then build the local database, load the stories and start the site:
+
+```bash
 npx wrangler d1 migrations apply talkhalifax --local
 npm run db:seed:local
 npm run dev
 ```
 
-Open http://localhost:8787, then the profile icon, then **Dev sign-in** (it's enabled by `.dev.vars` and only works on localhost).
+Open http://localhost:8787, choose the profile icon, then **Dev sign-in**. The data lives in `.wrangler/`, so nothing
+you do reaches talkhalifax.ca.
 
-> On Windows, if the project sits in a very deep folder, local D1 can fail with `SQLITE_CANTOPEN` because the path passes 260 characters. Either move the project somewhere shorter, or add `--persist-to C:/some/short/path` to the three local commands.
+**Windows, deep folder:** keep the local data in a short folder instead. Run these in place of the three commands above:
+
+```bash
+npx wrangler d1 migrations apply talkhalifax --local --persist-to C:/wrangler-data
+node scripts/build-seed.mjs
+npx wrangler d1 execute talkhalifax --local --persist-to C:/wrangler-data --file=scripts/seed.sql
+npx wrangler dev --persist-to C:/wrangler-data
+```
+
+**Local quirks:** sign-up is limited to 5 an hour per IP, locally too. Reset it with
+`npx wrangler d1 execute talkhalifax --local --command "DELETE FROM auth_throttle"`. For the Turnstile test keys and
+how chat screening behaves locally, see [GETTING-STARTED](docs/GETTING-STARTED.md#4-run-the-site-locally).
 
 ## Tests
 
-```bash
-npm test           # the rules, on the Workers runtime (test/unit/)
-npm run test:e2e   # the real site in Chrome or Edge: every page and every kind of story (test/e2e/)
-npm run test:hooks # the agent guard against sample policies (test/hooks/)
-```
+Run all of these before you ask for a merge. [CLAUDE.md](CLAUDE.md) requires them, and a new rule or page needs a test.
 
-None of them needs a Cloudflare account or touches the live site. CI runs all three on every pull request and before every deploy, and a failure stops the deploy.
+| Command | What it covers |
+|---|---|
+| `npm test` | The rules, on the Workers runtime (`test/unit/`): screening, timing, approvals, bans, rate limits, events, `AdminApi` |
+| `npm run test:hooks` | The agent guard against sample policies, and both promote scripts (`test/hooks/`) |
+| `npm run test:e2e` | The real site in headless Chrome or Edge, at phone and desktop widths: every page, every kind of story, and every `/api` route by direct request (`test/e2e/routes.mjs`). It starts its own local Worker on a free port, with throwaway data |
+| `npx tsc --noEmit` | The type check (`npm run typecheck` does the same) |
+| `npx wrangler d1 migrations apply talkhalifax --local` | Your local database takes any new migration |
+| `npx wrangler dev` | Then try the change by hand at http://localhost:8787 |
 
-## Deploy
+None of them needs a Cloudflare account or touches the live site.
 
-Live at https://talkhalifax.ca, on the Cloudflare account pinned in `wrangler.jsonc`. `talkhalifax.com`, `talkhalifax.org` and the `www` names are custom domains on the same Worker and redirect there (set in the dashboard, under the Worker's Domains & Routes). The old `talkhalifax.alexwmmolloy.workers.dev` address redirects browsers, and stays on for the newsroom agents, the Telegram webhook and the Events job.
+CI runs the `check` job in [.github/workflows/deploy.yml](.github/workflows/deploy.yml) on every pull request and
+before every deploy. It runs the type check, a parse check of the client scripts, a type check of the tests,
+`npm test`, `npm run test:hooks`, a check that no protected drafts are left unpromoted, and then `npm run test:e2e`.
+A failure blocks the merge and the deploy. The full log is on the pull request's **Checks** tab.
 
-**Automatically:** every push to `main` runs [.github/workflows/deploy.yml](.github/workflows/deploy.yml): type check, unit tests, browser check, apply any new D1 migrations, `wrangler deploy`. Pull requests get the checks and tests only. Changes only to this README don't deploy. You can also run it by hand from the repo's **Actions** tab.
-It needs one secret in the GitHub `production` environment (limited to `main`), `CLOUDFLARE_API_TOKEN`: a Cloudflare API token with **Account › Workers Scripts › Edit** and **Account › D1 › Edit**.
+## Contributing
 
-**By hand:** `npm run db:migrate:remote`, then `npm run deploy`.
+- **Branch and open a pull request against `main`.** With write access, push your branch to `TalkHalifax/talkhalifax`.
+  Without it, fork (`gh repo fork TalkHalifax/talkhalifax --clone`) and open the pull request from your fork.
+- **`main` is protected.** Every change needs a pull request, and the `check` job must pass. No direct or force pushes.
+- **Who merges.** A team member with write access may merge their **own** pull request, once `check` passes on its last
+  commit and they have run the tests above. The editor merges everyone else's. Agents never merge.
+- **One job, one number.** A job takes its pull request's number. Open a draft pull request when you start, and use the
+  number in the branch name (`site/154`) and the commit messages (`#154: …`).
+- **Schema changes** are a new numbered file in `migrations/`. Never edit a migration that has been applied.
+- **Commit messages:** when an agent helped, end with the Co-Authored-By line it gives you, and nothing after it. No
+  session links in commits or pull requests.
+- **Facts in stories come only from the official source.** Searches, Reddit, chat and other outlets are signals, never
+  facts.
+- **No secrets, tokens or personal email addresses** anywhere in the repo. It's public.
+- **Line endings are LF** in every file (`.gitattributes`). Python on Windows writes CRLF unless you pass `newline='\n'`.
+- **Never test with accounts or posts on the live site.** Use your local copy.
+- **Agents follow [CLAUDE.md](CLAUDE.md) and the agent guard.** Build agents are in `.claude/agents/`. Agent definitions
+  change through `agent-drafts/`, and protected files (migrations, `package.json`, Worker configs, workflows, e2e tests,
+  scripts) through `protected-drafts/`. `.claude/hooks/`, `.claude/settings.json` and `.claude/agents/policy/` are the
+  editor's to approve. See [PLATFORM.md](docs/PLATFORM.md#the-repo-main-and-the-agent-guard).
 
-**Rolling back** past #142 breaks share links already sent out (`/s/<id>` and `/og/` cards answer 404) until the code
-returns. Nothing else is lost: #142 has no migration, binding or secret.
+## Deploy and secrets
 
-Secrets live on the Worker, not in the repo:
-- `NEWSROOM_TOKEN`: lets the newsroom publish (`npx wrangler secret put NEWSROOM_TOKEN`; keep a copy in `.newsroom-token` for `scripts/newsroom.mjs`)
-- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`: optional; Google sign-in stays off without them
-- `TURNSTILE_SECRET`: optional, with the public `TURNSTILE_SITE_KEY` var in `wrangler.jsonc`; sign-up asks for Cloudflare's bot check only when both are set
-- `EVENTS_TOKEN`: lets the Events GitHub Action post library events. `node scripts/events-token.mjs` makes one and stores it on the Worker and as a GitHub repository secret
-- `GITHUB_ACTIONS_TOKEN`: lets the Worker's cron start the Events and Transit jobs. A fine-grained GitHub token for this repository with Actions read and write
-- `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`: push alerts stay off without them. Make and store both with `node scripts/vapid-keys.mjs` (run it once: a new pair turns everyone's alerts off). For a local run, pass test keys with `--var`
+The site runs on the Cloudflare account pinned in `wrangler.jsonc`. `talkhalifax.com`, `talkhalifax.org` and the `www`
+names are custom domains on the same Worker, set in the dashboard, and they redirect to talkhalifax.ca. The old
+`talkhalifax.alexwmmolloy.workers.dev` address redirects browsers. It stays on for the newsroom agents, the Telegram
+webhook, the Events job and the deploy's smoke test.
 
-## The admin site
+**Every push to `main` deploys.** A push arrives only as a merged pull request, and it runs
+[deploy.yml](.github/workflows/deploy.yml): the `check` job, then any new D1 migrations, `wrangler deploy` and a smoke
+test. If the smoke test fails, it rolls back to the previous version, but the migrations stay applied. It also stamps
+the site version, `v<PR number>`, into the footer. Changes only to `README.md` don't deploy. You can also run the Deploy
+workflow by hand from the **Actions** tab.
 
-`admin.talkhalifax.ca`: Home, Users, Content and Administration, on a separate Worker (`talkhalifax-admin`) with no database of its own. It lives in its own repo, [TalkHalifax/talkhalifax-admin](https://github.com/TalkHalifax/talkhalifax-admin), which deploys it on every push to its `main`; its local run, tests and deploy are described there. It reads everything through `AdminApi` on this repo's Worker, over the `PLATFORM` service binding. Stage 1 is read-only. It has no `workers.dev` address, and it refuses every request until its username and password (or Cloudflare Access) are set.
+It needs one secret, `CLOUDFLARE_API_TOKEN`, in the GitHub `production` environment, which only `main` can deploy from.
+It's a Cloudflare API token with **Account › Workers Scripts › Edit** and **Account › D1 › Edit**. That also covers the
+Workers AI binding.
 
-Its secrets stay on the Worker. To set or change the username and password (at least 16 characters, or the site won't use it; the address is public, so use a passphrase of four or more unrelated words, or one a password manager makes, unrelated to TalkHalifax or Halifax and not reused from another site):
-```bash
-npx wrangler secret put ADMIN_USER --name talkhalifax-admin
-npx wrangler secret put ADMIN_PASSWORD --name talkhalifax-admin
-```
-The custom domain `admin.talkhalifax.ca` is set in **Workers & Pages › talkhalifax-admin › Settings › Domains & Routes**. Signing in keeps you in for 12 hours, and **Sign out** ends it on that browser. Changing the password signs everyone out. Sign-in attempts are limited to 5 a minute from one IP address; if that limit isn't set up, password sign-in is refused.
+**By hand** (the editor): `npm run db:migrate:remote`, then `npm run deploy`.
 
-**Later, Cloudflare Access** can replace the password: set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` on `talkhalifax-admin`, after creating a self-hosted Access application for `admin.talkhalifax.ca` that allows only your login. Once either is set, the Worker uses Access and ignores the password.
+**Rolling back:** never past `f05802c` (see [Admin site](#admin-site)). Rolling back past #142 breaks share links already
+sent out (`/s/<id>` and `/og/` cards answer 404) until the code returns. Nothing else is lost: #142 has no migration,
+binding or secret.
+
+**Worker secrets** live on the Worker, never in the repo. The editor sets them with `npx wrangler secret put <NAME>`,
+or with the script named here. Secrets never pass through an agent.
+
+| Secret | What it's for |
+|---|---|
+| `NEWSROOM_TOKEN` | Lets the newsroom publish through `/mcp`. `scripts/newsroom.mjs` reads it from `TALKHALIFAX_TOKEN` or a git-ignored `.newsroom-token` file |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Approvals and notes to the editor. Without them, new articles publish without approval and `notify_editor` does nothing |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Google sign-in stays off without them |
+| `ADMIN_EMAILS` | Optional. Moderators who sign in with Google, comma-separated. It's a secret because the repo is public. Moderators by username are `ADMIN_USERNAMES` in `wrangler.jsonc` |
+| `TURNSTILE_SECRET` | Optional, with the public `TURNSTILE_SITE_KEY` in `wrangler.jsonc`. Sign-up asks for the bot check only when both are set |
+| `EVENTS_TOKEN` | Lets the Events GitHub Action post library events. `node scripts/events-token.mjs` makes one and stores it on the Worker and as a GitHub repository secret |
+| `GITHUB_ACTIONS_TOKEN` | Lets the cron start the Events and Transit jobs. A fine-grained GitHub token for this repository with Actions read and write |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Push alerts, which stay off without them. `node scripts/vapid-keys.mjs` makes and stores both. Run it once only: a new pair turns everyone's alerts off. For a local run, pass test keys with `--var` |
+
+The admin Worker's secrets: [PLATFORM.md](docs/PLATFORM.md#secrets-and-settings).
+
+## Admin site
+
+`admin.talkhalifax.ca` is a separate Worker, `talkhalifax-admin`. It lives in its own repo,
+[TalkHalifax/talkhalifax-admin](https://github.com/TalkHalifax/talkhalifax-admin), which deploys it and describes its
+local run, tests and setup. It has no database. It reads everything through `AdminApi` (`src/routes/admin-api.ts`) on
+this repo's Worker, over the `PLATFORM` service binding. Sign-in and secrets: [PLATFORM.md](docs/PLATFORM.md#secrets-and-settings).
 
 **What this repo owes the admin site:**
-- `AdminApi` changes only add: change `main` here first, then the admin repo, and remove an old shape only once admin no longer uses it. The admin repo's CI type-checks against `src/routes/admin-api.ts` here and runs its browser check against this repo's `main`, so tell the Admin team (through the orchestrator) before changing `AdminApi`, `test/wrangler.test.jsonc`, `/api/stories`, the seed's columns or the `wrangler` version.
-- Never roll the main Worker back past the version that added `AdminApi` (commit `f05802c`): admin depends on it.
-- Restoring the database (D1 Time Travel, test restores, what can't come back): [docs/RECOVERY.md](docs/RECOVERY.md). The editor runs every live command.
-- The admin repo's CI runs this Worker from its `main`, so it installs this repo's runtime packages there
-  (`npm ci --ignore-scripts --omit=dev`, since #142). A new runtime package here needs nothing more; a new kind of file
-  import needs the rule in `test/wrangler.test.jsonc`, which admin's check also uses.
-- Never bring the admin deploy steps back into this repo's `deploy.yml` (removed in #47). Both repos would then deploy `talkhalifax-admin`, and this one would overwrite it with an old copy.
+- **`AdminApi` changes only add.** Change `main` here first, then the admin repo. Remove an old shape only once admin
+  no longer uses it. The admin repo's CI type-checks against `src/routes/admin-api.ts` and runs its browser check
+  against this repo's `main`. Tell the Admin team, through the orchestrator, before you change `AdminApi`,
+  `test/wrangler.test.jsonc`, `/api/stories`, the seed's columns or the `wrangler` version.
+- **Admin's CI installs this repo's runtime packages.** It runs this Worker from `main`
+  (`npm ci --ignore-scripts --omit=dev`, since #142). A new runtime package needs nothing more. A new kind of file import
+  needs its rule in `test/wrangler.test.jsonc`, which admin's check also uses.
+- **Never roll the main Worker back past `f05802c`,** the commit that added `AdminApi`. Admin depends on it.
+- **Never bring the admin deploy steps back into `deploy.yml`** (removed in #47). Both repos would then deploy
+  `talkhalifax-admin`, and this one would overwrite it with an old copy.
+- **Restoring the database:** [RECOVERY.md](docs/RECOVERY.md). The editor runs every live command.
 
-## Moderators
+## Moderation, privacy and the newsroom
 
-Moderators: `ADMIN_USERNAMES` in `wrangler.jsonc`. If Google sign-in is turned on, also `npx wrangler secret put ADMIN_EMAILS` (comma-separated; a secret because this repo is public).
+- **Moderation:** every chat message and comment is screened before anyone sees it, by fixed rules and then Llama Guard
+  on Workers AI. Readers report. Moderators remove items, ban, and make reset links. See
+  [PLATFORM.md](docs/PLATFORM.md#site-features).
+- **Privacy:** the notice is at `/#privacy`. If the clean-up or the request logging changes, change the notice too. See
+  [PLATFORM.md](docs/PLATFORM.md#web-security-settings).
+- **The newsroom:** stories follow [newsroom/guidelines.md](newsroom/guidelines.md). The agents are Claude Code cloud
+  routines. Their prompts are in `newsroom/routines/`, and they reach the site through `node scripts/newsroom.mjs`.
+  Each routine's cloud environment needs `TALKHALIFAX_TOKEN` and network access to the workers.dev address. Who runs
+  when: [OPERATING-MODEL.md](docs/OPERATING-MODEL.md). Tools and setup: [PLATFORM.md](docs/PLATFORM.md#agents-running-now).
 
-## Moderation
+## Where the code is
 
-- **Screening.** Every chat message and comment is checked before anyone sees it ([src/screen.ts](src/screen.ts)): fixed rules turn away slurs, phone numbers, email addresses and links from accounts under a day old, then Llama Guard on Workers AI turns away threats, hate and sexual content. A turned-away chat message goes back into its writer's box. If the model takes over 3 seconds, the message posts on the rules alone.
-- **Reports.** Signed-in readers flag a message (⚑) or comment (Report). Moderators see open reports on their profile and remove the item or dismiss the report; the editor gets a Telegram note on each item's first report.
-- **Bans.** From someone's profile a moderator can ban them from posting (it applies to their next message, even in an open chat), or ban them and remove everything they posted. Moderators and the journalist can't be banned.
-- **Password reset.** Password accounts have no email, so a moderator makes a one-time reset link from the person's profile (valid 1 hour) and sends it to them. Anyone signed in can change their password or delete their account from their profile.
-- **Privacy.** The notice is at `/#privacy`. The cron trigger deletes rate-limit counters (some keyed by IP address) after a day, and expired sessions and reset links. Separately, Workers Logs (`observability` in `wrangler.jsonc`) records each request, including its IP address and approximate location and, for a signed-in reader joining a chat, their account ID, for up to 7 days. Change the notice if either changes.
+- `public/`: the page, served as static assets with no build step
+- `src/index.ts`: the Worker (routing, security headers, the 30-minute cron). `src/routes/` has the `/api/*` handlers,
+  `src/mcp.ts` the newsroom tools and `src/room.ts` the chat rooms
+- `migrations/`: the D1 schema. `scripts/`: the seed, the newsroom command line, and the scripts that set secrets
+- `test/unit/`, `test/hooks/`, `test/e2e/`: the tests
 
-## Publishing stories
-
-Stories follow [newsroom/guidelines.md](newsroom/guidelines.md). Agents work through the newsroom MCP server at `/mcp` (Bearer `NEWSROOM_TOKEN`). From a terminal, `node scripts/newsroom.mjs list` and `publish <file.json> [id]` do the same, and `tool <name> [json | @file.json]` calls any MCP tool (`tool list` names them).
-
-**The agents** are Claude Code cloud routines on the Claude plan (no Anthropic API key). They clone this repo and use `scripts/newsroom.mjs tool …`, because routines can't attach a custom MCP server. The journalist, "TalkHalifax journalist", runs at five past every hour: it files new releases from halifax.ca, Halifax Water, the province and Halifax-area RCMP, plus live weather warnings and outages, as leads; works up to 5 leads in priority order; and checks in on up to 5 developing stories. The other jobs (desk editor, standards editor, site reliability, source scout) and their schedules are in [docs/OPERATING-MODEL.md](docs/OPERATING-MODEL.md); each one's prompt is in `newsroom/routines/`. Routines are managed at claude.ai/code/routines. They need, in their cloud environment:
-- an environment variable `TALKHALIFAX_TOKEN` set to the newsroom token
-- network access to `talkhalifax.alexwmmolloy.workers.dev`
+File by file: [PLATFORM.md](docs/PLATFORM.md#the-pieces).

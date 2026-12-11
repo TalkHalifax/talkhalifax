@@ -1,6 +1,6 @@
 # TalkHalifax: the platform as it is
 
-_A record of everything running on November 8, 2026 (Phase 6 under way). Update it when something changes._
+_A record of everything running (Phase 6 under way). Last updated December 11, 2026. Update it when something changes._
 
 Live at https://talkhalifax.ca (`talkhalifax.com` and `.org` redirect there). The old
 `talkhalifax.alexwmmolloy.workers.dev` address redirects browsers and still serves the agents, Telegram and the Events job. Repo: github.com/TalkHalifax/talkhalifax (moved from a personal account to the TalkHalifax organization on Nov. 7, 2026).
@@ -27,12 +27,12 @@ Live at https://talkhalifax.ca (`talkhalifax.com` and `.org` redirect there). Th
 |---|---|---|
 | Worker | `src/index.ts` | Routing (`/api/*`, `/auth/*`, chat rooms, the newsroom and Telegram), security headers, the 30-minute cron (current weather, weather warnings, a check that library events are arriving, story stages, a check on the Transit schedule's end date, starting the GitHub jobs, clean-up, and the daily alert address clean-up, `push sweep`, since #58). The cron's jobs are one list, `CRON_JOBS` in `src/routes/cron-jobs.ts`, which the admin data reads too |
 | API routes | `src/routes/` | The site's own `/api/*` handlers, one module per area: `me` (your account, your messages, deleting it), `stories`, `users` (public profiles), `reports`, `mod-tools` (bans, reset links), `comments`, `review` (held drafts, moving stories between stages), `page-stats`. `story-rows.ts` holds the shared story query. `src/index.ts` tries them in order, with the hand-offs to weather, alerts, Transit, events, push and the newsroom between `page-stats` and `comments` |
-| Auth | `src/auth.ts` | Password and Google sign-in, sessions (HttpOnly cookie; D1 stores only the SHA-256 of the session id, and raw ids from before #122 are rewritten on next use until #123 removes that), Turnstile, reset links, rate limits |
+| Auth | `src/auth.ts` | Password and Google sign-in, sessions (HttpOnly cookie; D1 stores only the SHA-256 of the session id, and raw ids from before #122 are rewritten on next use until #123 removes that), Turnstile, reset links, rate limits. Dev sign-in works only on localhost, and only when `.dev.vars` sets `DEV_LOGIN=1` |
 | Halifax Water | `src/halifax-water.ts` | Reads its listing pages (it has no feed), sets how soon each is worked (on the site, only a boil-water advisory pins to Home), and strips the site-wide banner from its pages |
 | Stories | `src/stories.ts` | Saving stories and versions, Developing → Articles, comments, approvals |
 | Share links and cards | `src/routes/share.ts`, `src/routes/share-card.ts` (with `share-card-logo.ts` and `share-card-widths.ts`) | `/s/<id>` and `/og/<id>-v<version>.png` (#142), below. Cards are drawn with resvg in WebAssembly and three bundled fonts (licences in `THIRD-PARTY-NOTICES.md`), started on the first card, never at Worker startup |
 | Chat rooms | `src/room.ts` | One Durable Object per story: history, presence, typing, screening, bans, removals |
-| Screening | `src/screen.ts` | Rules (slurs, phone numbers, emails, new-account links), then Llama Guard with a 3 s limit |
+| Screening | `src/screen.ts` | Rules (slurs, phone numbers, emails, new-account links), then Llama Guard with a 3 s limit. Past the limit, or when the model can't be reached, the message posts on the rules alone |
 | Moderation | `src/moderation.ts` | Reports, bans, purges, account deletion |
 | Newsroom MCP | `src/mcp.ts` | The tools agents use (below) |
 | Telegram | `src/telegram.ts` | Drafts and held updates to the editor with buttons; plain notes |
@@ -48,6 +48,7 @@ Live at https://talkhalifax.ca (`talkhalifax.com` and `.org` redirect there). Th
 | Admin API | `src/routes/admin-api.ts` | `AdminApi`, a named entrypoint on the main Worker (`export { AdminApi }` in `src/index.ts`) that the admin Worker calls over the `PLATFORM` service binding (since #41). Read-only, six methods: `summary`, `overview`, `users`, `content`, `dataSources`, `jobs`. It has no `fetch` and no public route, checks every argument against allowlists (`MAX_OFFSET` 100,000), and returns only "Bad request" or "Something went wrong" on errors; admin turns "Bad request" into a 400 by its exact text. Those checks, messages and return types are a contract with the admin repo, whose CI type-checks against this file and runs its browser check against this repo's `main`: changes only add, here first, then the admin repo, and an old shape goes only once admin stops using it. `test/unit/admin-api.test.ts` checks it against fixed values and every argument admin sends; the browser check confirms no public path reaches it (404). Never roll the main Worker back past `f05802c` |
 | Guidelines | `newsroom/guidelines.md` | How stories are written; bundled into the Worker and served by `get_guidelines` |
 | Schema | `migrations/0001`–`0014` | D1 tables (below) |
+| Seed stories | `scripts/articles/*.json`, `scripts/build-seed.mjs` | `npm run db:seed:local` builds `scripts/seed.sql` (ignored by git) from the article files and loads it into the local database. Safe to re-run: stories are upserted by id |
 | Tests | `test/unit/`, `test/e2e/routes.mjs`, `test/hooks/` | `npm test`: the rules on the Workers runtime (screening, timing, approvals, bans, rate limits, events). `npm run test:e2e`: every page and story kind in a browser, and every `/api` route by direct request (happy path, signed out, not a moderator, wrong origin, unknown id, wrong method; checks labelled "today:" pin current behaviour that a later change may alter on purpose), with throwaway data and fake local users and sessions. `npm run test:hooks`: the agent guard against sample policies in `test/hooks/fixtures/`, and both promote scripts |
 | Agent guard | `.claude/hooks/agent-guard.mjs`, `.claude/settings.json`, `.claude/agents/policy/` | Holds each agent that has a policy file to that policy (below) |
 | Deploy | `.github/workflows/deploy.yml` | Every push to `main` (which now arrives only by a merged pull request): type check, unit tests, agent guard tests, a check that no protected drafts are left unpromoted, and a browser check (any failure stops the deploy; pull requests run these as the `check` job), D1 migrations, `wrangler deploy`, a smoke test, and a rollback if it fails. Before deploying, it stamps the site version, `v<N>` from the merge commit "Merge pull request #N", into the footer (`#sfVer` in `public/index.html`) and `BUILD` in `public/sw.js`, failing if either placeholder is missing or doubled; the smoke test checks the live footer shows it (#54). It doesn't deploy the admin Worker: the admin repo does (since #47; never bring those steps back, or both repos deploy it) |
@@ -154,7 +155,16 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
   byline links to hers).
 - **Moderators**: approve drafts in the browser or on Telegram, remove reported items, ban or ban-and-purge, make reset
   links. Moderators are listed in `ADMIN_USERNAMES` in `wrangler.jsonc`, and for Google sign-in in the `ADMIN_EMAILS` secret.
-- **Privacy** page at `/#privacy`, linked from the footer, menu and sign-up.
+  - **Reports:** signed-in readers flag a chat message (⚑) or a comment (Report). Moderators see open reports on their
+    profile and remove the item or dismiss the report. The editor gets a Telegram note on each item's first report.
+  - **Bans:** a ban from posting applies to the person's next message, even in an open chat. Ban and purge also removes
+    everything they posted. Moderators and the journalist can't be banned.
+  - **Password reset:** password accounts have no email, so a moderator makes a one-time reset link from the person's
+    profile (valid 1 hour) and sends it to them. Anyone signed in can change their password or delete their account
+    from their profile.
+- **Privacy** page at `/#privacy`, linked from the footer, menu and sign-up. The cron deletes rate-limit counters (some
+  keyed by IP address) after a day, and expired sessions and reset links. Workers Logs keep each request for up to 7
+  days (see Request logs under Web security settings). Change the notice if either changes.
 
 ## Data (D1 tables)
 
@@ -168,13 +178,13 @@ keys, kinds and quiet hours; not tied to an account), `story_traffic` (each stor
 
 ## Secrets and settings
 
-On the Worker (`npx wrangler secret put <NAME>`): `NEWSROOM_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`,
+On the Worker (`npx wrangler secret put <NAME>`): `NEWSROOM_TOKEN` (a copy in the git-ignored `.newsroom-token` lets `scripts/newsroom.mjs` use it from a terminal), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`,
 `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` and `ADMIN_EMAILS` (optional, for Google sign-in, none set), `TURNSTILE_SECRET` (set Nov. 6),
 `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` (push alerts; `node scripts/vapid-keys.mjs`, set Nov. 5), `EVENTS_TOKEN` (library events from GitHub; `node scripts/events-token.mjs` sets it here and on GitHub), `GITHUB_ACTIONS_TOKEN` (fine-grained GitHub token for this repo with Actions read and write, so the cron can start the Events and Transit jobs; a refusal reaches the editor on Telegram).
 In `wrangler.jsonc` vars: `ADMIN_USERNAMES`, and `TURNSTILE_SITE_KEY` (public).
-On the admin Worker (`--name talkhalifax-admin`): `ADMIN_USER` and `ADMIN_PASSWORD` (16 characters or more), or later `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` for Cloudflare Access, which then replaces the password. It refuses everything until one pair is set, and password sign-in also needs the `LOGIN_LIMIT` rate limit in the admin repo's `wrangler.jsonc`: without it, sign-in is refused (503). Its deploy token is the admin repo's `production` environment secret (Workers Scripts Edit only).
+On the admin Worker (`--name talkhalifax-admin`): `ADMIN_USER` and `ADMIN_PASSWORD` (16 characters or more), or later `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` for Cloudflare Access, which then replaces the password. It refuses everything until one pair is set, and password sign-in also needs the `LOGIN_LIMIT` rate limit in the admin repo's `wrangler.jsonc`: without it, sign-in is refused (503). Its deploy token is the admin repo's `production` environment secret (Workers Scripts Edit only). To set the password: `npx wrangler secret put ADMIN_USER --name talkhalifax-admin`, then the same for `ADMIN_PASSWORD`. The address is public, so use a passphrase of four or more unrelated words, or one a password manager makes, unrelated to TalkHalifax or Halifax and not reused from another site. Changing it signs everyone out, and **Sign out** ends the 12-hour sign-in on that browser. For Access, first create a self-hosted Access application for `admin.talkhalifax.ca` that allows only the editor's login. The custom domain is set in **Workers & Pages › talkhalifax-admin › Settings › Domains & Routes**.
 GitHub secrets: `CLOUDFLARE_API_TOKEN` in the `production` environment, which only `main` can deploy from (Workers Scripts Edit, D1 Edit; it also covers the Workers AI binding), and the repository secret `EVENTS_TOKEN` (the Events workflow).
-Cloud routines: environment variable `TALKHALIFAX_TOKEN` (the newsroom token) and network access to the site.
+Cloud routines: environment variable `TALKHALIFAX_TOKEN` (the newsroom token) and network access to `talkhalifax.alexwmmolloy.workers.dev`, the default address in `scripts/newsroom.mjs` (`TALKHALIFAX_URL` overrides it).
 
 ## The repo, `main` and the agent guard
 
@@ -228,6 +238,11 @@ The Content Security Policy is **report-only for now**: it blocks nothing, and b
 | Standards editor | 09:15 UTC | `trig_01YRzmnQRAgXf13gagHcVpJH` |
 | Site reliability | Every 6 hours at :35 | `trig_01YAnGEpxGBvPPpoBGvJhym1` |
 | Source scout | Mondays 14:00 UTC | `trig_01UdfbS7HxRGRS5xxVxLBAJt` |
+
+The agents are Claude Code cloud routines on the Claude plan, with no Anthropic API key. Routines can't attach a custom
+MCP server, so each one clones this repo and calls the newsroom through `node scripts/newsroom.mjs`: `list`,
+`publish <file.json> [id]`, `wait-review <id>`, and `tool <name> [json | @file.json]` for any MCP tool (`tool list`
+names them). Each one's prompt is in `newsroom/routines/`. Routines are managed at claude.ai/code/routines.
 
 See [OPERATING-MODEL.md](OPERATING-MODEL.md) for what each one does. Debt and gaps are tracked in
 [TECH-DEBT.md](TECH-DEBT.md), and the plan in [ROADMAP.md](ROADMAP.md).
