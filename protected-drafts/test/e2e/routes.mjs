@@ -1441,7 +1441,16 @@ try {
           return { redrawn: !!before && !before.isConnected && !!document.querySelector("#article article"), said: document.querySelector(".share-said")?.textContent ?? "",
             focused: !!i && document.activeElement === i, selected: i ? i.value.slice(i.selectionStart, i.selectionEnd) : "" };
         });
-        let why = await storyShown(p, "e2e-developing", "A story still developing") || await tryClick(p, SHARE) || await saysCopied(p);
+        // The docked chat is fixed on the right, and the article makes room for it with a .28s padding transition, so until that
+        // ends Share is under the chat and moving. Wait for the article to stop moving and for Share to be what's at its centre.
+        const settled = () => p.waitForFunction(sel => {
+          const b = document.querySelector(sel);
+          if (!b || ["article", "chat"].some(id => document.getElementById(id)?.getAnimations().length)) return false;
+          b.scrollIntoView({ block: "center" });
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        }, { timeout: 5000 }, SHARE).then(() => "", () => "Share didn't settle clear of the chat");
+        let why = await storyShown(p, "e2e-developing", "A story still developing") || await settled() || await tryClick(p, SHARE) || await saysCopied(p);
         const copied = await p.evaluate(() => window.e2eCopies.join(", "));
         ok(!why && copied === link, "share: Share works on a developing story", why || copied);
         const said = await redraw();
