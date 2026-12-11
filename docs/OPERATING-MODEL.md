@@ -1,6 +1,6 @@
 # TalkHalifax operating model
 
-_How the newsroom runs around the clock: who does what, when, and how the editor stays in control from Telegram. Last updated November 12, 2026._
+_How the newsroom runs around the clock: who does what, when, and how the editor stays in control from Telegram. Last updated December 11, 2026._
 
 ## The team
 
@@ -42,46 +42,49 @@ hour later in local time.
 
 ### Build agents (local, working with the editor in Claude Code)
 
-Defined in [`.claude/agents/`](../.claude/agents/). They help build and change the platform; they don't run on their own.
-`engineer` and `designer` were retired on Nov. 8, 2026; Platform Core and Site & Design System replace them.
-`security-reviewer` was retired on Nov. 10, 2026; Trust & Safety replaces it and reviews other teams' sign-in,
-moderation, user-data and privacy changes.
+Defined in [`.claude/agents/`](../.claude/agents/), with their policies in `.claude/agents/policy/`. They help build and
+change the platform; they don't run on their own. On Dec. 11, 2026 (#153) the organization was consolidated from 30
+agents in eight teams to seven, all reporting to the orchestrator. The project managers and planners were retired, and
+the orchestrator writes the briefs and starts each agent itself.
 
-| Agent | For |
+| Agent | Owns |
 |---|---|
-| `qa-tester` | End-to-end checks against `wrangler dev`, in the browser and by script |
-| `standards-keeper` | `newsroom/guidelines.md` and the routine prompts: clear, consistent, enforceable |
-| `docs-keeper` | Keeps `docs/`, `README.md` and `CLAUDE.md` true to the code |
+| `platform-builder` | All of `src/` and `test/unit/`, plus drafts of e2e tests, `deploy.yml`, `package.json`, Worker configs and migrations |
+| `site-builder` | All of `public/`, `docs/DESIGN-SYSTEM.md`, and e2e test drafts |
+| `code-reviewer` | Checks every pull request against its acceptance criteria and tests, at phone and desktop widths for UI work, and the design system. Edits nothing |
+| `trust-reviewer` | Security & Infrastructure Reviewer: sign-in, moderation, user data, privacy, workflows, Worker configs, migrations, `package.json`, scripts, protected drafts and agent drafts. Edits nothing |
+| `agent-ops-project-manager` | Drafts agent changes in `agent-drafts/` |
+| `qa-tester` | End-to-end checks against `wrangler dev`, in the browser and by script. Not yet under the guard |
+| `docs-keeper` | `docs/`, `README.md` and `newsroom/` (the guidelines and routine prompts): true to the code, clear and enforceable |
 
-### The agent organization (starting)
+### How the agent organization works
 
-TalkHalifax is starting an organization of agents: teams, each agent with a written policy of what it may edit and
-run. The charters and profiles are the editor's working notes, kept outside the repo. The repo holds what agents
-actually follow: their definitions in `.claude/agents/` and their policies in `.claude/agents/policy/`.
+The charters and profiles are the editor's working notes, kept outside the repo. The repo holds what agents actually
+follow: their definitions and their policies.
 
 - **The agent guard** enforces each policy before every tool call, outside the model. An agent can't edit outside its
   paths, run a command its policy doesn't list, push to `main`, merge a pull request, deploy or touch secrets. See
   [PLATFORM.md](PLATFORM.md#the-repo-main-and-the-agent-guard).
-- **No policy file, no guard.** The editor's own session and the build agents above work as before.
+- **No policy file, no guard.** The editor's own session, the orchestrator and `qa-tester` work without one.
 - **Agents are changed through drafts.** No agent edits anything under `.claude/`. Agent Operations drafts a definition
-  and its policy in `agent-drafts/`, and the reviewer commits them and opens a pull request. The editor reviews it,
-  runs `npm run agents:promote` on the branch to move the drafts into `.claude/agents/`, then pushes and merges. No
-  agent drafts its own files, the orchestrator's or Agent Operations' own (`agent-ops-*`).
+  and its policy in `agent-drafts/`. The Security & Infrastructure Reviewer checks the drafts against the approved
+  change request, and the orchestrator commits them and opens a pull request. The editor reviews it, and
+  `npm run agents:promote` on the branch (the editor's, or the orchestrator's when the editor says so) moves the drafts
+  into `.claude/agents/`. No agent drafts its own files, the orchestrator's or Agent Operations' own (`agent-ops-*`).
+  Retiring an agent is a deletion the orchestrator commits on the same kind of pull request.
 - **Protected files are changed through drafts as well.** A team that owns a file the guard refuses to every agent
   (migrations, `package.json`, `test/e2e/`, wrangler configs, workflows, scripts) drafts it in `protected-drafts/`.
   When the editor approves the pull request, the orchestrator runs `npm run drafts:promote` to move it into place.
   See [`protected-drafts/README.md`](../protected-drafts/README.md).
-- **Outside reviews.** Trust & Safety reviews other teams' sign-in, moderation, user-data and privacy changes.
-  Infrastructure & Continuity (hired Nov. 11, 2026: a project manager and a Senior Reviewer, no builder) reviews any
-  team's change to workflows, wrangler configs, migrations, `package.json` or scripts, including protected drafts
-  before they're promoted, and checks backups, restores and rollbacks. Neither edits the other team's code.
+- **Two reviews.** The code reviewer checks every change. The Security & Infrastructure Reviewer also checks any change
+  to sign-in, moderation, user data or privacy, and any change to workflows, Worker configs, migrations,
+  `package.json` or scripts, including protected drafts before they're promoted. Neither edits code.
 - **Admin** (hired Nov. 12, 2026) owns the admin site, the control panel for the live service, in its own repo
   ([TalkHalifax/talkhalifax-admin](https://github.com/TalkHalifax/talkhalifax-admin), since Nov. 15), with its own copy
   of the agent guard. It reaches the site's data only through `AdminApi` on the main Worker, and asks for changes to it
   through the orchestrator.
-- **Requests go through the orchestrator.** A team that needs something from another team, or an unblocker, asks its
-  own project manager, who asks the orchestrator. The orchestrator engages the other team, or Agent Operations, and
-  gives back the verdict. Project managers message only the orchestrator.
+- **Everything goes through the orchestrator.** Builders and reviewers report to the orchestrator, which starts them,
+  rules on what they raise, and engages Agent Operations when an agent needs a change.
 - **Work reaches the site only through a pull request** that passes the `check` job and that the editor merges.
 - **Every job, change request and task is numbered by its pull request** (since #54, Nov. 16, 2026). The orchestrator
   opens a draft pull request when a job starts to claim the number; the brief, branch (for example `site/54`), report

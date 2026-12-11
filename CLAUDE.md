@@ -11,9 +11,9 @@ with a live chat. Start with these:
 - [newsroom/guidelines.md](newsroom/guidelines.md): how stories are written (agents read it every run)
 - [README.md](README.md): run locally, deploy, secrets
 
-Build agents for this repo are in `.claude/agents/` (qa-tester, standards-keeper, docs-keeper), alongside the agent
-organization's teams (Agent Operations, Events, Platform Core, Site & Design System, Trust & Safety, Infrastructure &
-Continuity, Admin).
+Build agents for this repo are in `.claude/agents/`: platform-builder, site-builder, code-reviewer, trust-reviewer,
+agent-ops-project-manager, qa-tester and docs-keeper, all reporting to the orchestrator (consolidated in #153). Admin
+has its own team in the admin repo.
 
 ## Rules
 
