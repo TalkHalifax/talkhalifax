@@ -49,6 +49,9 @@ It needs one secret in the GitHub `production` environment (limited to `main`), 
 
 **By hand:** `npm run db:migrate:remote`, then `npm run deploy`.
 
+**Rolling back** past #142 breaks share links already sent out (`/s/<id>` and `/og/` cards answer 404) until the code
+returns. Nothing else is lost: #142 has no migration, binding or secret.
+
 Secrets live on the Worker, not in the repo:
 - `NEWSROOM_TOKEN`: lets the newsroom publish (`npx wrangler secret put NEWSROOM_TOKEN`; keep a copy in `.newsroom-token` for `scripts/newsroom.mjs`)
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`: optional; Google sign-in stays off without them
@@ -74,6 +77,9 @@ The custom domain `admin.talkhalifax.ca` is set in **Workers & Pages › talkhal
 - `AdminApi` changes only add: change `main` here first, then the admin repo, and remove an old shape only once admin no longer uses it. The admin repo's CI type-checks against `src/routes/admin-api.ts` here and runs its browser check against this repo's `main`, so tell the Admin team (through the orchestrator) before changing `AdminApi`, `test/wrangler.test.jsonc`, `/api/stories`, the seed's columns or the `wrangler` version.
 - Never roll the main Worker back past the version that added `AdminApi` (commit `f05802c`): admin depends on it.
 - Restoring the database (D1 Time Travel, test restores, what can't come back): [docs/RECOVERY.md](docs/RECOVERY.md). The editor runs every live command.
+- The admin repo's CI runs this Worker from its `main`, so it installs this repo's runtime packages there
+  (`npm ci --ignore-scripts --omit=dev`, since #142). A new runtime package here needs nothing more; a new kind of file
+  import needs the rule in `test/wrangler.test.jsonc`, which admin's check also uses.
 - Never bring the admin deploy steps back into this repo's `deploy.yml` (removed in #47). Both repos would then deploy `talkhalifax-admin`, and this one would overwrite it with an old copy.
 
 ## Moderators
