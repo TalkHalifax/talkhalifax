@@ -85,6 +85,9 @@ follow: their definitions and their policies.
   through the orchestrator.
 - **Everything goes through the orchestrator.** Builders and reviewers report to the orchestrator, which starts them,
   rules on what they raise, and engages Agent Operations when an agent needs a change.
+- **The orchestrator reports to the editor and to Claude Duet** (since Dec. 11, 2026). The editor plans with Duet; Duet
+  hands the plans to the orchestrator and takes back anything that needs the editor's decision. Duet's word counts as
+  the editor's, within the rules in `CLAUDE.md`.
 - **Work reaches the site only through a pull request** that passes the `check` job and that the editor merges.
 - **Every job, change request and task is numbered by its pull request** (since #54, Nov. 16, 2026). The orchestrator
   opens a draft pull request when a job starts to claim the number; the brief, branch (for example `site/54`), report
