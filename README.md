@@ -91,7 +91,11 @@ how chat screening behaves locally, see [GETTING-STARTED](docs/GETTING-STARTED.m
 
 ## Tests
 
-Run all of these before you ask for a merge. [CLAUDE.md](CLAUDE.md) requires them, and a new rule or page needs a test.
+Quick checks locally, the full list in CI ([CLAUDE.md](CLAUDE.md)). Before you push, run the type check and the unit
+test files your change touches (`npx vitest run test/unit/<file>`), plus `npm run test:hooks` if you changed the agent
+guard or its policies. For a change readers can see, also apply migrations, run `npx wrangler dev` and try it at phone
+and desktop widths. Then open a draft pull request and let CI's `check` run everything; nothing is reviewed or merged
+until it passes. A new rule or page needs a test. You can still run the whole list locally:
 
 | Command | What it covers |
 |---|---|
@@ -115,7 +119,7 @@ A failure blocks the merge and the deploy. The full log is on the pull request's
   Without it, fork (`gh repo fork TalkHalifax/talkhalifax --clone`) and open the pull request from your fork.
 - **`main` is protected.** Every change needs a pull request, and the `check` job must pass. No direct or force pushes.
 - **Who merges.** A team member with write access may merge their **own** pull request, once `check` passes on its last
-  commit and they have run the tests above. The editor merges everyone else's. Agents never merge.
+  commit and they have checked the change as above. The editor merges everyone else's. Agents never merge.
 - **One job, one number.** A job takes its pull request's number. Open a draft pull request when you start, and use the
   number in the branch name (`site/154`) and the commit messages (`#154: …`).
 - **Schema changes** are a new numbered file in `migrations/`. Never edit a migration that has been applied.
