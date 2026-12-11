@@ -9,7 +9,8 @@ Fonts in the browser, is fetched from its own source and not bundled.
 Draws a card's SVG as a PNG, in WebAssembly.
 
 - Licence: Mozilla Public License 2.0, https://www.mozilla.org/en-US/MPL/2.0/
-- Source code: https://github.com/yisibl/resvg-js (the npm package ships no licence file)
+- Source code: https://github.com/thx/resvg-js (the package names its old address, github.com/yisibl/resvg-js, which redirects there). The npm
+  package ships no licence file.
 - It's built from resvg, also MPL-2.0: https://github.com/linebender/resvg
 
 ## Fonts
