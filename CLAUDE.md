@@ -17,10 +17,13 @@ Continuity, Admin).
 
 ## Rules
 
-- **Every push to `main` deploys** (type check, tests, D1 migrations, `wrangler deploy`). Commit or push only when the editor
-  asks. Only `README.md` changes skip the deploy.
+- **Every push to `main` deploys** (type check, tests, D1 migrations, `wrangler deploy`). Commit or push only when the
+  person whose session this is (the editor, or a team member) asks. Only `README.md` changes skip the deploy.
 - **`main` is protected:** every change goes through a pull request that passes the `check` job; no direct or force
   pushes. `.claude/hooks/`, `.claude/settings.json` and `.claude/agents/policy/` are the editor's to approve.
+- **Who merges:** a team member with write access may merge their **own** pull request when they ask, once `check`
+  passes on its last commit and the tests below have run. Never merge anyone else's pull request: the editor merges
+  everything else. Agents never merge.
 - **Secrets never pass through an agent.** The editor sets them with `npx wrangler secret put <NAME>`. Don't read,
   print or write tokens, and don't put personal email addresses on the site.
 - **Facts come only from the official source.** Searches, Reddit, chat and other outlets are signals, never facts,
