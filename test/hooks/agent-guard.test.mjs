@@ -351,9 +351,11 @@ describe("bash patterns", () => {
 });
 
 // #132: platform-builder's live policy (after `npm run agents:promote`) lets it start a draft from an exact copy of a
-// protected file, and nothing more. Copied in from the repo, so these test the real policy, not a fixture.
-describe("platform-builder copies into protected-drafts (#132)", () => {
-  before(() => fs.copyFileSync(path.join(repo, ".claude", "agents", "policy", "platform-builder.json"), path.join(root, ".claude", "agents", "policy", "platform-builder.json")));
+// protected file, and nothing more. Copied in from the repo, so these test the real policy, not a fixture. The admin repo
+// runs this file too and has no platform-builder, so there they're skipped (#148).
+const platformBuilder = path.join(repo, ".claude", "agents", "policy", "platform-builder.json");
+describe("platform-builder copies into protected-drafts (#132)", { skip: !fs.existsSync(platformBuilder) && "no platform-builder in this repo" }, () => {
+  before(() => fs.copyFileSync(platformBuilder, path.join(root, ".claude", "agents", "policy", "platform-builder.json")));
   const cp = (args) => bash(`cp ${args}`, "platform-builder");
   test("a protected e2e file or deploy.yml copies into its draft path", () => {
     allowed(cp("test/e2e/routes.mjs protected-drafts/test/e2e/routes.mjs"));
