@@ -31,6 +31,8 @@ jobs:
       version: ${{ steps.changed.outputs.version }}
       start: ${{ steps.changed.outputs.start }}
       end: ${{ steps.changed.outputs.end }}
+      data_sha: ${{ steps.changed.outputs.data_sha }}
+      shapes_sha: ${{ steps.changed.outputs.shapes_sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -63,6 +65,9 @@ jobs:
           echo "version=$safe" >> "$GITHUB_OUTPUT"
           echo "start=$(printf '%s' "$start" | tr -cd '0-9')" >> "$GITHUB_OUTPUT"
           echo "end=$(printf '%s' "$end" | tr -cd '0-9')" >> "$GITHUB_OUTPUT"
+          # Hashed before any package is installed, so the publish job can check it pushes exactly these bytes
+          echo "data_sha=$(sha256sum src/transit-data.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "shapes_sha=$(sha256sum public/transit/shapes.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           # Built on an earlier day already: don't test or push again. The issue step below still runs.
           if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
@@ -78,7 +83,7 @@ jobs:
       # Hands the tested files to the publish job, so it pushes exactly what was tested
       - name: Keep the tested data
         if: steps.changed.outputs.changed == 'true' && steps.changed.outputs.exists == 'false'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: transit-data
           path: |
@@ -102,19 +107,37 @@ jobs:
         if: needs.rebuild.outputs.exists == 'false'
         with:
           persist-credentials: false
+      # Downloaded beside the checkout, not into it, so nothing in the artifact can land in .git/
       - name: Get the tested data
         if: needs.rebuild.outputs.exists == 'false'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: transit-data
-          path: .
+          path: ${{ runner.temp }}/transit-data
       - name: Push to a branch
         if: needs.rebuild.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ needs.rebuild.outputs.branch }}
           VERSION: ${{ needs.rebuild.outputs.version }}
+          DATA_SHA: ${{ needs.rebuild.outputs.data_sha }}
+          SHAPES_SHA: ${{ needs.rebuild.outputs.shapes_sha }}
+          FROM: ${{ runner.temp }}/transit-data
         run: |
+          # Copy only the two files, and only if they're plain files with the hashes taken before any package ran
+          for pair in "src/transit-data.json:$DATA_SHA" "public/transit/shapes.json:$SHAPES_SHA"; do
+            file=${pair%%:*}
+            want=${pair#*:}
+            if [ ! -f "$FROM/$file" ] || [ -L "$FROM/$file" ]; then
+              echo "::error::$file is missing from the tested data, or isn't a plain file."
+              exit 1
+            fi
+            if [ -z "$want" ] || [ "$(sha256sum "$FROM/$file" | cut -d' ' -f1)" != "$want" ]; then
+              echo "::error::$file changed after it was built. Not pushing it."
+              exit 1
+            fi
+            cp "$FROM/$file" "$file"
+          done
           gh auth setup-git
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
