@@ -2,6 +2,8 @@
 
 Halifax news, rewritten as short articles with a live chat in each one. Runs on Cloudflare Workers.
 
+**New here?** Start with [getting started](docs/GETTING-STARTED.md): tools for macOS or Windows, cloning, running the site and how we work.
+
 **Docs:** [vision](docs/VISION.md) · [the platform today](docs/PLATFORM.md) · [operating model and agents](docs/OPERATING-MODEL.md) · [design system](docs/DESIGN-SYSTEM.md) · [roadmap](docs/ROADMAP.md) · [tech debt](docs/TECH-DEBT.md) · [working rules for agents](CLAUDE.md)
 
 - `public/`: the page, served as static assets with no build step: `index.html`, `styles.css` (the design tokens and all the CSS), and `app.js`, an ES module that loads `api.js`, `chat.js` and one module per view in `views/`
