@@ -197,7 +197,7 @@ Whatever a policy says, it refuses:
 - pushes to `main`, force pushes and deletes, and merging pull requests;
 - wrangler beyond `dev` (with a short list of flags), `types` and local `d1`, so no deploys, secrets or live database.
 
-**Agents are changed through drafts.** Agent Operations drafts definitions and policies in `agent-drafts/`, which nothing loads. The reviewer commits them and opens a pull request. The editor reviews it, runs `npm run agents:promote` on the branch, then pushes and merges.
+**Agents are changed through drafts.** Agent Operations drafts definitions and policies in `agent-drafts/`, which nothing loads. The Security & Infrastructure Reviewer (`trust-reviewer`) checks them, and the orchestrator commits them and opens a pull request. The editor reviews it; `npm run agents:promote` runs on the branch (the editor's, or the orchestrator's when the editor says so), then the branch is pushed and merged.
 
 The promote script (`scripts/promote-agent-drafts.mjs`) needs a clean working tree and moves nothing unless every draft passes. It checks:
 - every policy, with the guard's own validator;
