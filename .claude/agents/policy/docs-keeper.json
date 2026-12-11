@@ -1,0 +1,9 @@
+{
+  "agent": "docs-keeper",
+  "level": "L2",
+  "tools": ["Read", "Edit", "Write", "Glob", "Grep"],
+  "edit": {
+    "allow": ["docs/**", "README.md", "CLAUDE.md", "newsroom/**"],
+    "deny": []
+  }
+}

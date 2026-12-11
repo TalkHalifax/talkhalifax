@@ -4,18 +4,11 @@
   "tools": ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "TaskStop", "WebFetch"],
   "edit": {
     "allow": [
-      "public/app.js",
-      "public/index.html",
-      "public/sw.js",
-      "public/manifest.webmanifest",
-      "public/icons/**",
-      "public/styles.css",
-      "public/views/**",
-      "public/api.js",
-      "public/chat.js",
-      "docs/DESIGN-SYSTEM.md"
+      "public/**",
+      "docs/DESIGN-SYSTEM.md",
+      "protected-drafts/test/e2e/**"
     ],
-    "deny": ["public/views/home.js", "public/views/notices.js"]
+    "deny": []
   },
   "bash": [
     ["npm", "test"],
@@ -38,16 +31,10 @@
     ["git", "diff", "--stat"],
     ["git", "branch", "--show-current"],
     ["git", "checkout", "-b", "re:^site/[a-z0-9._-]+$"],
-    ["git", "add", "public/app.js"],
-    ["git", "add", "public/index.html"],
-    ["git", "add", "public/sw.js"],
-    ["git", "add", "public/manifest.webmanifest"],
-    ["git", "add", "re:^public/icons/[a-z0-9_-][a-z0-9._-]*$"],
-    ["git", "add", "public/styles.css"],
-    ["git", "add", "re:^public/views/[a-z0-9-]+(/[a-z0-9-]+)*\\.js$"],
-    ["git", "add", "public/api.js"],
-    ["git", "add", "public/chat.js"],
+    ["git", "add", "re:^public/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"],
     ["git", "add", "docs/DESIGN-SYSTEM.md"],
+    ["git", "add", "re:^protected-drafts/test/e2e/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"],
+    ["cp", "re:^test/e2e/[a-z0-9-]+\\.mjs$", "re:^protected-drafts/test/e2e/[a-z0-9-]+\\.mjs$"],
     ["git", "commit", "-m", "*"]
   ],
   "webfetch": ["developer.mozilla.org", "web.dev"]

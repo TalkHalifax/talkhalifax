@@ -16,7 +16,8 @@ Names use `a-z`, `0-9` and `-` only.
 1. **Agent Operations drafts** the files here, as far as its policy's `edit.allow` lets it. The agent guard refuses
    every agent its own drafts, the orchestrator's (`orchestrator`) and Agent Operations' own team (`agent-ops-*`).
    The editor changes those directly.
-2. **The reviewer commits the drafts and opens a pull request.**
+2. **The Security & Infrastructure Reviewer (`trust-reviewer`) checks the drafts against the approved change request,
+   then the orchestrator commits them and opens a pull request.**
 3. **The editor reviews it**, then on the pull request's branch, with a clean working tree, runs
    `npm run agents:promote`. This runs [`scripts/promote-agent-drafts.mjs`](../scripts/promote-agent-drafts.mjs), which:
    - refuses to run if the working tree has any uncommitted change;
