@@ -17,7 +17,8 @@ No agent edits anything under `.claude/`. Changes are drafted in [`agent-drafts/
 which mirrors `.claude/agents/` and from which nothing loads:
 
 1. Agent Operations drafts `agent-drafts/<name>.md` and `agent-drafts/policy/<name>.json`.
-2. The reviewer commits the drafts and opens a pull request.
+2. The Security & Infrastructure Reviewer (`trust-reviewer`) checks the drafts, then the orchestrator commits them and
+   opens a pull request.
 3. The editor reviews it, then runs `npm run agents:promote` on the branch. That checks every policy with this
    guard's own validator, and every definition's front matter against a short allowlist of keys and its policy's
    `tools`, then moves the drafts into `.claude/agents/` with `git mv`. The full list of checks is in the
