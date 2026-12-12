@@ -109,8 +109,8 @@ async function toggleLike(btn) {
   // Only when /api/me has answered "signed out"; before it answers (or if it failed) the request goes, and a 401 shows the note
   if (!S.me && S.meKnown) return showNote(SIGN_IN_TO_LIKE, { near: btn });
   const known = (S.stories || []).find(x => x.id === id)?.likes || S.full[id]?.likes;
-  const prev = known && Number.isFinite(known.count) && typeof known.mine === "boolean" ? { count: known.count, mine: known.mine }
-    : { count: Number(btn.querySelector("b")?.textContent) || 0, mine: btn.getAttribute("aria-pressed") === "true" };
+  const prev = known && Number.isFinite(known.count) && typeof known.mine === "boolean" ? { count: likeCount(known.count), mine: known.mine }
+    : { count: likeCount(btn.querySelector("b")?.textContent), mine: btn.getAttribute("aria-pressed") === "true" };
   const next = { count: Math.max(0, prev.count + (prev.mine ? -1 : 1)), mine: !prev.mine };
   liking.add(id);
   storeLikes(id, next); paintLikes(id, next, true);
