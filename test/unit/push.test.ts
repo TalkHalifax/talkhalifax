@@ -784,6 +784,16 @@ describe("a push service that's degraded wipes no one (issue #159)", () => {
     for (const s of rest) expect(await row(s.endpoint)).toMatchObject({ failures: 1 });
   });
 
+  it("404s and 410s are left out of the share, so a backlog of expired subscriptions doesn't make a service look degraded", async () => {
+    await makeStory("weather-gale", notice);
+    // Two of ten through, but six of the ten are gone: two of the other four is half, so the service is working
+    const { rest } = await seed(2, [404, 404, 404, 410, 404, 404, 503, 403]);
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 2, failed: 1, removed: 7 });
+    for (const s of rest.slice(0, 6)) expect(await row(s.endpoint)).toBeNull();
+    expect(await row(rest[6].endpoint)).toMatchObject({ failures: 2 });
+    expect(await row(rest[7].endpoint)).toBeNull();
+  });
+
   it("each service is judged on its own share: a healthy one counts while a degraded one doesn't", async () => {
     await makeStory("weather-gale", notice);
     const { rest: degraded } = await seed(1, [503, 503, 403]); // one of four at PUSH_HOST
@@ -871,7 +881,7 @@ describe("sending doesn't break partway (NOT-1 D3)", () => {
 
   it("writes everything in one batch at the end, and nothing outside it", async () => {
     await makeStory("weather-gale", notice);
-    // Three of six through: exactly half, so the service counts as working and the failures are counted (issue #159)
+    // Three of the five that aren't gone get through, so the service counts as working and the failures are counted (issue #159)
     const answers: (number | "throw")[] = [201, 201, 201, 404, 500, "throw"];
     for (let i = 0; i < answers.length; i++) { const s = await addSub(i + 1, ["weather"], { failures: i === 4 ? 4 : 0 }); replies.set(s.endpoint, answers[i]); }
     const w = watchDb();

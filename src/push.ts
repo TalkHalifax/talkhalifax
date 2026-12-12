@@ -142,8 +142,9 @@ export async function sendNotice(env: Env, id: string, opts: { cap?: number } = 
   // - 400, 403 or 413 (refused): removed only if its push service (the endpoint's origin) was working in this send.
   // - anything else (failed: a 5xx, a 429, a timeout, a dropped connection): failures + 1, again only if its push
   //   service was working. MAX_FAILURES of those and it's removed.
-  // A push service was working in this send when another delivery to it got through, and at least MIN_OK_SHARE of all
-  // deliveries to it did. Otherwise it's down, degraded or turning us away (413 is about our payload, the same for
+  // A push service was working in this send when another delivery to it got through, and at least MIN_OK_SHARE of its
+  // other deliveries did. A 404 or 410 is left out of that share: it's the service working, and a backlog of expired
+  // subscriptions (or planted endpoints answering 404) shouldn't make a healthy service look degraded. Otherwise it's down, degraded or turning us away (413 is about our payload, the same for
   // everyone, and 400 or 403 is also what a bad VAPID key gets), so its subscribers are left as they were instead of
   // all reaching MAX_FAILURES together. A service with a single subscriber in a send therefore never counts that one's
   // refusals or failures. An endpoint that won't parse, or has an opaque origin, belongs to no push service: it never
@@ -152,7 +153,7 @@ export async function sendNotice(env: Env, id: string, opts: { cap?: number } = 
   const tally = new Map<string, { ok: number; all: number }>();
   for (const [sub, r] of results) {
     const o = originOf(sub.endpoint);
-    if (o === null) continue;
+    if (o === null || r === "gone") continue;
     const t = tally.get(o) ?? { ok: 0, all: 0 };
     t.all++; if (r === "ok") t.ok++;
     tally.set(o, t);
