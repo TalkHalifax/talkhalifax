@@ -159,7 +159,7 @@ npx wrangler d1 delete th-restore-test
 3. Find the target: the bookmark from step 2 of the risky change, or
    `npx wrangler d1 time-travel info talkhalifax --timestamp=<UTC time just before the damage>`. Changes nothing.
    Then, as the last thing before step 4, record everything that is deleted right now, so step 6 can delete it again.
-   Each of these only reads, and changes nothing:
+   Apart from making the folder, each of these only reads and changes nothing in the database:
    ```
    mkdir C:\restore
    npx wrangler d1 execute talkhalifax --remote --json --command "SELECT id FROM message_index WHERE deleted = 1" | Out-File -Encoding utf8 C:\restore\deleted-messages.json
@@ -189,9 +189,9 @@ npx wrangler d1 delete th-restore-test
      id IN (...)` shows a `provider` other than `deleted`), run the same statements the site runs when someone deletes
      their account (`deleteAccount` in `src/moderation.ts`; check them against it first, in case it has changed):
      ```
-     npx wrangler d1 execute talkhalifax --remote --command "UPDATE users SET name = 'Deleted account', avatar_url = '', email = '', bio = '', provider = 'deleted', provider_sub = id, password_hash = NULL, role = 'member' WHERE id = '<id>'; UPDATE message_index SET deleted = 1, text = '' WHERE user_id = '<id>'; UPDATE comments SET deleted = 1, text = '' WHERE user_id = '<id>'; UPDATE reports SET text = '' WHERE author_id = '<id>'; DELETE FROM sessions WHERE user_id = '<id>'; DELETE FROM password_resets WHERE user_id = '<id>'; DELETE FROM reports WHERE reporter_id = '<id>'; DELETE FROM story_likes WHERE user_id = '<id>'"
+     npx wrangler d1 execute talkhalifax --remote --command "UPDATE users SET name = 'Deleted account', avatar_url = '', email = '', bio = '', provider = 'deleted', provider_sub = id, password_hash = NULL, role = 'member' WHERE id = '<id>'; UPDATE message_index SET deleted = 1, text = '' WHERE user_id = '<id>'; UPDATE comments SET deleted = 1, text = '' WHERE user_id = '<id>'; UPDATE reports SET resolved = 'removed' WHERE author_id = '<id>' AND resolved IS NULL; UPDATE reports SET text = '' WHERE author_id = '<id>'; DELETE FROM sessions WHERE user_id = '<id>'; DELETE FROM password_resets WHERE user_id = '<id>'; DELETE FROM reports WHERE reporter_id = '<id>'; DELETE FROM story_likes WHERE user_id = '<id>'"
      ```
-     - **Changes:** empties the account, erases the words of its messages and comments, removes its likes and the
+     - **Changes:** empties the account, erases the words of its messages and comments, closes open reports against it, removes its likes and the
        reports it filed, and signs it out everywhere, exactly as deleting the account on the site does. Run it for
        accounts even if the messages and comments below were already re-marked: re-marking alone doesn't erase the
        words.
