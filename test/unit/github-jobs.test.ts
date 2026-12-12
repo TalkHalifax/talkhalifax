@@ -83,7 +83,7 @@ describe("the cron's job list", () => {
     const job = CRON_JOBS.find(j => j.key === "push sweep")!;
     expect(job.name).toBe("Alert address clean-up");
     expect(job.every).toBe("Daily (checked every 30 minutes)");
-    expect(job.does).toBe("Deletes alert addresses with no alert reaching them or change in 180 days, or after five failed alerts");
+    expect(job.does).toBe("Deletes alert addresses with no alert reaching them or change in 180 days, or after five alerts that failed while their push service was otherwise working");
     expect(job.does).toContain(`${SWEEP_AFTER_DAYS} days`);
   });
   it("runs the alert address clean-up: one cron run records the sweep and counts no failure", async () => {
