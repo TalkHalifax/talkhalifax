@@ -12,7 +12,7 @@ import { renderProfile } from "./views/profile.js";
 
 const TZ = "America/Halifax";
 const $ = s => document.querySelector(s);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const linkify = s => esc(s)
   .replace(/\b((?:engagehalifax|halifax|halifaxwater|novascotia)\.ca\/[A-Za-z0-9/_-]+)/g, '<a href="https://$1" target="_blank" rel="noopener">$1</a>')
   .replace(/(^|[^\d/-])(\d{3})-(\d{3})-(\d{4})(?![\d-])/g, '$1<a href="tel:+1$2$3$4">$2-$3-$4</a>');
@@ -75,11 +75,13 @@ function showNote(html, { error = false, near = null } = {}) {
 
 // ---------- Likes: the heart on Latest cards and the story page ----------
 const HEART_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19.5 4.6 12.1a4.6 4.6 0 0 1 6.5-6.5l.9.9.9-.9a4.6 4.6 0 0 1 6.5 6.5z"/></svg>';
+/** A like count from the API as a whole number, 0 when it's missing, negative or not a number (as count() in home.js). */
+const likeCount = v => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0; };
 /** The heart's label: "Like this story. 3 likes", or "Unlike this story. 1 like" once liked. */
 const likeLabel = (count, mine) => `${mine ? "Unlike" : "Like"} this story. ${count} ${count === 1 ? "like" : "likes"}`;
 /** The heart button for a story, from its likes ({ count, mine }; 0 and not liked when missing). */
 function likeButton(story) {
-  const count = story?.likes?.count ?? 0, mine = story?.likes?.mine === true;
+  const count = likeCount(story?.likes?.count), mine = story?.likes?.mine === true;
   return `<button type="button" class="like" data-like="${esc(story?.id)}" aria-pressed="${mine}" aria-label="${esc(likeLabel(count, mine))}">${HEART_SVG}<b>${esc(count)}</b></button>`;
 }
 const liking = new Set(); // story ids with a like or unlike still out, so a tap can't fire twice
@@ -87,11 +89,12 @@ const SIGN_IN_TO_LIKE = '<a href="#profile">Sign in or create an account</a> to 
 const likeButtons = id => [...document.querySelectorAll("[data-like]")].filter(b => b.dataset.like === id);
 /** Every heart for this story on the page shows likes; busy while the request is out. */
 function paintLikes(id, likes, busy) {
+  const count = likeCount(likes.count);
   for (const b of likeButtons(id)) {
     b.setAttribute("aria-pressed", String(likes.mine));
-    b.setAttribute("aria-label", likeLabel(likes.count, likes.mine));
+    b.setAttribute("aria-label", likeLabel(count, likes.mine));
     const n = b.querySelector("b");
-    if (n) n.textContent = likes.count;
+    if (n) n.textContent = count;
     if (busy) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
   }
 }
@@ -106,8 +109,8 @@ async function toggleLike(btn) {
   // Only when /api/me has answered "signed out"; before it answers (or if it failed) the request goes, and a 401 shows the note
   if (!S.me && S.meKnown) return showNote(SIGN_IN_TO_LIKE, { near: btn });
   const known = (S.stories || []).find(x => x.id === id)?.likes || S.full[id]?.likes;
-  const prev = known && Number.isFinite(known.count) && typeof known.mine === "boolean" ? { count: known.count, mine: known.mine }
-    : { count: Number(btn.querySelector("b")?.textContent) || 0, mine: btn.getAttribute("aria-pressed") === "true" };
+  const prev = known && Number.isFinite(known.count) && typeof known.mine === "boolean" ? { count: likeCount(known.count), mine: known.mine }
+    : { count: likeCount(btn.querySelector("b")?.textContent), mine: btn.getAttribute("aria-pressed") === "true" };
   const next = { count: Math.max(0, prev.count + (prev.mine ? -1 : 1)), mine: !prev.mine };
   liking.add(id);
   storeLikes(id, next); paintLikes(id, next, true);
