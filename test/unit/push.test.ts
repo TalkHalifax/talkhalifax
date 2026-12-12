@@ -490,7 +490,7 @@ describe("sending a notice", () => {
     replies.set(worn.endpoint, 500);
     const quiet = await addSub(10, ["weather"], { quiet_start: 720, quiet_end: 840 });
     const other = await addSub(11, ["roads", "safety"]);
-    // Issue #159: eight more that get through, so at least half the service's deliveries do (9 of 17) and it counts as working
+    // Issue #159: eight more that get through, so at least half the service's deliveries do and it counts as working
     const fine = [];
     for (let n = 12; n <= 19; n++) fine.push(await addSub(n));
 
@@ -609,7 +609,8 @@ describe("a refusal is judged against its own push service (NOT-1 N2)", () => {
     await makeStory("weather-gale", notice);
     // Twenty-one at one push service, sent ten, ten, then one: the refusal sits in a group with no success, and the
     // successes (11 of 21, so the service counts as working) in other groups, with nine ordinary failures besides.
-    // An earlier: 1-11 get through, 12-20 fail, 21 is refused on its own. A later: 1 is refused, 2-10 fail, 11-21 get through.
+    // An earlier: 1-11 get through, 12-20 fail, 21 is refused on its own.
+    // A later: 1 is refused, 2-10 fail, 11-21 get through.
     const answer = (n: number) => when === "an earlier" ? (n <= 11 ? 201 : n <= 20 ? 500 : code) : (n === 1 ? code : n <= 10 ? 500 : 201);
     const subs = [];
     for (let n = 1; n <= 21; n++) subs.push(await sub(n, answer(n)));
@@ -881,7 +882,8 @@ describe("sending doesn't break partway (NOT-1 D3)", () => {
 
   it("writes everything in one batch at the end, and nothing outside it", async () => {
     await makeStory("weather-gale", notice);
-    // Three of the five that aren't gone get through, so the service counts as working and the failures are counted (issue #159)
+    // Three of the five that aren't gone get through, so the service counts as working and the failures are counted
+    // (issue #159)
     const answers: (number | "throw")[] = [201, 201, 201, 404, 500, "throw"];
     for (let i = 0; i < answers.length; i++) { const s = await addSub(i + 1, ["weather"], { failures: i === 4 ? 4 : 0 }); replies.set(s.endpoint, answers[i]); }
     const w = watchDb();

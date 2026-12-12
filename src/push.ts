@@ -15,7 +15,7 @@ const DEFAULT_KINDS: Kind[] = ["weather", "outages", "safety", "other"];
 // Browsers' push services. Anything else is refused, so the Worker never posts to an address a stranger chose.
 const PUSH_HOSTS = /(^|\.)(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com|wns2-[a-z0-9-]+\.notify\.windows\.com)$/;
 const TTL_S = 6 * 3600, MAX_FAILURES = 5;
-// A push service counts as working in a send only when at least this share of its deliveries got through (see sendNotice)
+// A push service counts as working in a send only when at least this share of its deliveries got through (sendNotice)
 export const MIN_OK_SHARE = 0.5;
 // Push services take about 4 KB once encrypted; the alert itself stays well under that
 const MAX_PAYLOAD_BYTES = 3000;
@@ -143,10 +143,11 @@ export async function sendNotice(env: Env, id: string, opts: { cap?: number } = 
   // - anything else (failed: a 5xx, a 429, a timeout, a dropped connection): failures + 1, again only if its push
   //   service was working. MAX_FAILURES of those and it's removed.
   // A push service was working in this send when another delivery to it got through, and at least MIN_OK_SHARE of its
-  // other deliveries did. A 404 or 410 is left out of that share: it's the service working, and a backlog of expired
-  // subscriptions (or planted endpoints answering 404) shouldn't make a healthy service look degraded. Otherwise it's down, degraded or turning us away (413 is about our payload, the same for
-  // everyone, and 400 or 403 is also what a bad VAPID key gets), so its subscribers are left as they were instead of
-  // all reaching MAX_FAILURES together. A service with a single subscriber in a send therefore never counts that one's
+  // deliveries that weren't a 404 or 410 did. A service that isn't working is down, degraded or turning us away (413 is
+  // about our payload, the same for everyone, and 400 or 403 is also what a bad VAPID key gets), so its subscribers are
+  // left as they were instead of all reaching MAX_FAILURES together. A 404 or 410 is left out of the share because it
+  // shows the service working: a backlog of expired subscriptions (or planted endpoints answering 404) shouldn't make a
+  // healthy service look degraded. A service with a single subscriber in a send therefore never counts that one's
   // refusals or failures. An endpoint that won't parse, or has an opaque origin, belongs to no push service: it never
   // counts as a success anywhere, and its refusals and failures always count.
   const originOf = (endpoint: string) => { try { const o = new URL(endpoint).origin; return o === "null" ? null : o; } catch { return null; } };
