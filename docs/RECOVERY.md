@@ -23,7 +23,8 @@ allows.
 - **Secrets, Cloudflare settings, GitHub settings, routines:** not part of this. Set them again by hand.
 - **Push alerts and Telegram messages already sent:** can't be undone.
 - A restore is **whole-database**: there's no single table or row. Everything written after the restore point is lost,
-  including bans, purges and account deletions, which must be redone by hand.
+  including bans, purges, account deletions and the messages and comments people deleted. All of these must be redone:
+  record what is deleted before restoring (section 4, step 3) and delete it again after (step 6).
 
 ## 1. Look at the live database's Time Travel state (read-only)
 
@@ -157,6 +158,22 @@ npx wrangler d1 delete th-restore-test
    `npx wrangler d1 time-travel info talkhalifax`. Changes nothing. Write the bookmark down.
 3. Find the target: the bookmark from step 2 of the risky change, or
    `npx wrangler d1 time-travel info talkhalifax --timestamp=<UTC time just before the damage>`. Changes nothing.
+   Then, as the last thing before step 4, record everything that is deleted right now, so step 6 can delete it again.
+   Apart from making the folder, each of these only reads and changes nothing in the database:
+   ```
+   mkdir C:\restore
+   npx wrangler d1 execute talkhalifax --remote --json --command "SELECT id FROM message_index WHERE deleted = 1" | Out-File -Encoding utf8 C:\restore\deleted-messages.json
+   npx wrangler d1 execute talkhalifax --remote --json --command "SELECT id FROM comments WHERE deleted = 1" | Out-File -Encoding utf8 C:\restore\deleted-comments.json
+   npx wrangler d1 execute talkhalifax --remote --json --command "SELECT id FROM users WHERE provider = 'deleted'" | Out-File -Encoding utf8 C:\restore\deleted-accounts.json
+   ```
+   - These lists cover every message and comment marked deleted: ones people deleted one by one, ones moderators
+     removed, ones taken down with a deleted account, and chats that came down when a story moved to Articles.
+   - If a file is empty or isn't JSON (wrangler prints errors to the screen, not the file), stop: don't restore until
+     all three are saved. An empty `results` list is fine (nothing of that kind is deleted).
+   - Anything deleted after you record is missed. Go straight on to step 4; if more than a couple of minutes pass,
+     record again.
+   - The files are ids only, but they say who deleted what: treat them like the export in 3.2. Never commit, upload or
+     paste them, and delete them and empty the recycle bin when step 6 is done.
 4. Restore:
    `npx wrangler d1 time-travel restore talkhalifax --bookmark=<target>`
    - **Changes everything:** the whole live database goes back to the target. Queries in flight are cancelled and
@@ -166,8 +183,34 @@ npx wrangler d1 delete th-restore-test
    - the site loads, `/api/stories` lists stories, and you can sign in (your session may be gone, so sign in again);
    - the damaged rows are back (count the table that was hit);
    - `SELECT name FROM d1_migrations ORDER BY id` matches the migrations folder. If not, see E.
-6. Redo what the restore undid since the target: bans, purges and **account deletions** (a deleted account is back,
-   with its name and email, until it's deleted again), and stories the newsroom published (it will re-file leads).
+6. Redo what the restore undid since the target: bans, purges, **account deletions** and **deleted messages and
+   comments**, and stories the newsroom published (it will re-file leads).
+   - **Accounts:** for each id in `deleted-accounts.json` whose account is back (`SELECT id, provider FROM users WHERE
+     id IN (...)` shows a `provider` other than `deleted`), run the same statements the site runs when someone deletes
+     their account (`deleteAccount` in `src/moderation.ts`; check them against it first, in case it has changed):
+     ```
+     npx wrangler d1 execute talkhalifax --remote --command "UPDATE users SET name = 'Deleted account', avatar_url = '', email = '', bio = '', provider = 'deleted', provider_sub = id, password_hash = NULL, role = 'member' WHERE id = '<id>'; UPDATE message_index SET deleted = 1, text = '' WHERE user_id = '<id>'; UPDATE comments SET deleted = 1, text = '' WHERE user_id = '<id>'; UPDATE reports SET resolved = 'removed' WHERE author_id = '<id>' AND resolved IS NULL; UPDATE reports SET text = '' WHERE author_id = '<id>'; DELETE FROM sessions WHERE user_id = '<id>'; DELETE FROM password_resets WHERE user_id = '<id>'; DELETE FROM reports WHERE reporter_id = '<id>'; DELETE FROM story_likes WHERE user_id = '<id>'"
+     ```
+     - **Changes:** empties the account, erases the words of its messages and comments, closes open reports against it, removes its likes and the
+       reports it filed, and signs it out everywhere, exactly as deleting the account on the site does. Run it for
+       accounts even if the messages and comments below were already re-marked: re-marking alone doesn't erase the
+       words.
+     - **Check:** `SELECT COUNT(*) FROM users WHERE provider <> 'deleted' AND id IN (...)` returns 0, and
+       `SELECT COUNT(*) FROM sessions WHERE user_id IN (...)` returns 0.
+   - **Messages and comments:** a row deleted after the target is back and showing again until it's deleted again.
+     To keep the batches short, first list what is live again after the restore (read-only):
+     `SELECT id FROM message_index WHERE deleted = 0` and the same for `comments`; only ids in both that list and the
+     recorded file need marking. Mark them deleted, in batches of up to 500 ids per command:
+     `npx wrangler d1 execute talkhalifax --remote --command "UPDATE message_index SET deleted = 1 WHERE deleted = 0 AND id IN ('<id>', '<id>', ...)"`
+     and the same with `comments` and the ids from `deleted-comments.json`.
+     - **Changes:** marks those rows deleted, the same as deleting them on the site. Rows already deleted, and ids
+       written after the target (gone with the restore), are left as they are.
+     - **Check:** `SELECT COUNT(*) FROM message_index WHERE deleted = 0 AND id IN (...)` on each batch returns 0, and
+       the same for `comments`.
+   - Live chat rooms aren't touched by a restore, so a message deleted from a live chat stays gone there; this step
+     brings the database's copy back in line.
+   - Option C (restore, copy out, restore forward) ends where the site was, so its deletions stand and this step
+     isn't needed, except for anything deleted between its two restores.
 7. If it went wrong: `npx wrangler d1 time-travel restore talkhalifax --bookmark=<undo bookmark from step 4>`.
 8. Write down what happened in an issue: times, bookmarks, what was lost and what was redone.
 
