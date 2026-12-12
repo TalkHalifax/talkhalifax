@@ -1013,6 +1013,51 @@ try {
       await p.close();
     }
 
+    // #166 (#108): a Developing card's message and viewer counts are whole numbers, and 0 when the server sends a negative,
+    // a fraction's whole part aside, something that isn't a number, Infinity (1e400 parses as Infinity) or nothing.
+    // The stories are stubbed as raw JSON so 1e400 reaches the page. Interception has to be on before the page loads.
+    // A settled article with a like count of -1 checks the heart too. Two checks.
+    {
+      const p = await browser.newPage();
+      p.on("pageerror", e => errors.push(`${label} #home (odd counts): ${e.message}`));
+      await p.setViewport({ width, height, isMobile: width < 500, hasTouch: width < 500 });
+      await p.setBypassServiceWorker(true);
+      await p.setRequestInterception(true);
+      const story = (id, room) => `{"id":"${id}","kind":"article","stage":"developing","headline":"Counts ${id}","publishedAt":"${now}"${room ? `,"room":${room}` : ""}}`;
+      const body = `{"stories":[${[
+        story("c-neg", '{"messages":-3,"here":-2}'),
+        story("c-frac", '{"messages":2.7,"here":1.9}'),
+        story("c-inf", '{"messages":1e400,"here":"abc"}'),
+        story("c-miss", ""),
+        story("c-norm", '{"messages":5,"here":3}'),
+        `{"id":"c-like","kind":"article","stage":"archived","headline":"Counts c-like","publishedAt":"${now}","likes":{"count":-1,"mine":false}}`,
+      ].join(",")}]}`;
+      p.on("request", r => {
+        let path = "";
+        try { path = new URL(r.url()).pathname; } catch { /* not a URL: let it through */ }
+        if (path === "/api/stories") return r.respond({ status: 200, contentType: "application/json", body }).catch(() => {});
+        r.continue().catch(() => {});
+      });
+      await p.goto(`${B}/#home`, { waitUntil: "load" });
+      await p.waitForFunction(() => document.querySelectorAll("#pins .card[data-article]").length === 5, { timeout: 10000 }).catch(() => {});
+      const got = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll("#pins .card[data-article]")].map(c => [c.dataset.article, {
+        msgs: c.querySelector(".ft-start .pill")?.textContent.trim() ?? "",
+        here: c.querySelector(".viewers b")?.textContent.trim() ?? "",
+        label: c.querySelector(".viewers")?.getAttribute("aria-label") ?? "",
+      }])));
+      const want = { "c-neg": ["0 messages", "0", "0 people here now"], "c-frac": ["2 messages", "1", "1 person here now"],
+        "c-inf": ["0 messages", "0", "0 people here now"], "c-miss": ["0 messages", "0", "0 people here now"], "c-norm": ["5 messages", "3", "3 people here now"] };
+      const bad = Object.entries(want).filter(([id, [m, h, l]]) => !got[id] || got[id].msgs !== m || got[id].here !== h || got[id].label !== l);
+      ok(!bad.length, `${label}: Developing cards show whole message and viewer counts, 0 for negative, non-number, infinite or missing ones`, JSON.stringify(got));
+      // A settled article with a like count of -1: its heart in Latest shows 0, and its label says 0 likes
+      const heart = await p.evaluate(() => {
+        const b = [...document.querySelectorAll("#feed [data-like]")].find(x => x.dataset.like === "c-like");
+        return b ? { n: b.querySelector("b")?.textContent.trim() ?? "", label: b.getAttribute("aria-label") ?? "" } : null;
+      });
+      ok(!!heart && heart.n === "0" && heart.label === "Like this story. 0 likes", `${label}: a negative like count shows 0 on the heart and in its label`, JSON.stringify(heart));
+      await p.close();
+    }
+
     // #62 T4: LIVE follows content: the Developing head says LIVE only once a story still developing is in its section
     {
       const p = await open("home");
