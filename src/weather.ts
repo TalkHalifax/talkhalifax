@@ -9,6 +9,12 @@ const STALE_MS = 45 * 60_000;
 const WIND_CHILL_MAX_C = 10, HUMIDEX_MIN_C = 20;
 
 const en = (v: any) => (v && typeof v === "object" && "en" in v ? v.en : v);
+/** The feed's link, unchanged, only if it is an absolute http(s) URL; anything else (javascript:, data:, relative, garbage) is null (#110). */
+const webUrl = (v: any) => {
+  if (!v) return null;
+  const s = String(v);
+  try { return /^https?:$/.test(new URL(s).protocol) ? s : null; } catch { return null; }
+};
 const num = (v: any) => (typeof en(v) === "number" ? (en(v) as number) : null);
 
 /** Environment Canada's wind chill or humidex when it applies at this temperature, otherwise the temperature. */
@@ -48,7 +54,7 @@ export async function fetchWeather() {
     feelsLikeC: Math.round(feelsLike(tempC, num(c.windChill?.value), num(c.humidex?.value))),
     icon: weatherIcon(condition),
     night: code >= 30 && code <= 39,   // Environment Canada's night icon codes
-    url: String(en(p.url) || FALLBACK_URL),
+    url: webUrl(en(p.url)) || FALLBACK_URL,
   };
 }
 

@@ -63,3 +63,18 @@ describe("the feed", () => {
     expect(await r.json()).toEqual({ weather: null });
   });
 });
+
+describe("the link (#110)", () => {
+  const FALLBACK = "https://weather.gc.ca/en/location/index.html?coords=44.65,-63.6";
+  const linkOf = async (url: unknown) => {
+    const f = feed();
+    (f.features[0].properties as Record<string, unknown>).url = url;
+    stub(() => new Response(JSON.stringify(f)));
+    return (await refreshWeather(env)).url;
+  };
+  it.each(["javascript:alert(1)", " JavaScript:alert(1)", "java\tscript:alert(1)", "data:text/html,<script>alert(1)</script>", "/en/location/index.html", "weather.gc.ca", "not a url ::", "ftp://weather.gc.ca/x"])(
+    "falls back when the feed's is %j", async (u) => expect(await linkOf({ en: u })).toBe(FALLBACK));
+  it("falls back when there is none", async () => expect(await linkOf(undefined)).toBe(FALLBACK));
+  it.each(["https://weather.gc.ca/en/location/index.html?coords=44.65,-63.6&x=1#now", "http://weather.gc.ca/city/pages/ns-19_metric_e.html"])(
+    "passes %j through unchanged", async (u) => expect(await linkOf({ en: u })).toBe(u));
+});
