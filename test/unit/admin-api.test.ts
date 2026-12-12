@@ -368,6 +368,33 @@ describe("AdminApi's errors", () => {
   });
 });
 
+// The admin Worker (its own repo) calls these six methods by name over the PLATFORM binding, and maps "Bad request" to a
+// 400 by its exact text. Renaming or removing a method, or changing either message, breaks the admin site: change admin
+// first, and only then here. Adding a method doesn't fail this block.
+describe("AdminApi's contract with the admin Worker", () => {
+  const ADMIN_CALLS = ["summary", "overview", "users", "content", "dataSources", "jobs"];
+
+  it("still has each method the admin Worker calls", () => {
+    for (const m of ADMIN_CALLS) expect(typeof (AdminApi.prototype as unknown as Record<string, unknown>)[m], m).toBe("function");
+  });
+  it("refuses bad arguments with exactly Bad request", async () => {
+    for (const [m, args] of [["users", { role: "admin" }], ["content", { screen: "Foo" }]] as const) {
+      const err = await call(api(), m, args).then(() => null, (e: Error) => e);
+      expect(err, m).toBeInstanceOf(Error);
+      expect(err!.message, m).toBe("Bad request");
+    }
+  });
+  it("reports a database failure with exactly Something went wrong", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = { ...env, DB: { prepare: () => { throw new Error("no database"); }, batch: () => { throw new Error("no database"); } } } as unknown as Env;
+    for (const m of ADMIN_CALLS) {
+      const err = await call(api(broken), m as keyof AdminApi).then(() => null, (e: Error) => e);
+      expect(err, m).toBeInstanceOf(Error);
+      expect(err!.message, m).toBe("Something went wrong");
+    }
+  });
+});
+
 describe("AdminApi has no public address", () => {
   it("every guess at a path is 404 through the main Worker, read or write", async () => {
     const paths = ["/internal/x", "/internal/summary", "/admin-api", "/admin-api/summary", "/api/admin", "/api/admin/summary", "/api/adminx", "/api/admin-api/jobs"];
