@@ -162,6 +162,7 @@ const METHODS = ["content", "dataSources", "jobs", "overview", "summary", "users
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("AdminApi's surface", () => {
+  // Admin contract: the admin Worker calls these six by name over PLATFORM. Renaming or removing one breaks admin, so admin changes first.
   it("has exactly six methods, and no fetch, getters or anything else", () => {
     const names = Object.getOwnPropertyNames(AdminApi.prototype).filter(n => n !== "constructor").sort();
     expect(names).toEqual([...METHODS]);
@@ -343,6 +344,8 @@ describe("AdminApi's arguments", () => {
   });
 });
 
+// Admin contract: the admin Worker maps "Bad request" to a 400 by its exact text. Changing it or "Something went wrong"
+// breaks admin, so admin changes first.
 describe("AdminApi's errors", () => {
   /** A database that refuses every query. */
   const refusing = () => {
