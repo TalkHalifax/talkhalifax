@@ -21,6 +21,12 @@ const unescape = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e
   e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENT[e.toLowerCase()] ?? m);
 const textOf = (h: string) => unescape(unescape(h).replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
 const en = (v: any) => (v && typeof v === "object" && "en" in v ? v.en : v);
+/** The feed's link, unchanged, only if it is an absolute http(s) URL; anything else (javascript:, data:, relative, garbage) is null (#110). */
+const webUrl = (v: any) => {
+  if (!v) return null;
+  const s = String(v);
+  try { return /^https?:$/.test(new URL(s).protocol) ? s : null; } catch { return null; }
+};
 const iso = (t: number) => new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
 
 export async function weatherWarnings(): Promise<Alert[]> {
@@ -34,7 +40,7 @@ export async function weatherWarnings(): Promise<Alert[]> {
       const type = String(en(e?.type) || "");
       out.push({
         cat: "Weather", kind: /warning/i.test(type + title) ? "Warning" : /watch/i.test(type + title) ? "Watch" : "Statement",
-        title, detail: "", until: String(en(e?.expiryTime) || ""), url: String(en(e?.url) || en(p.url) || "https://weather.gc.ca"),
+        title, detail: "", until: String(en(e?.expiryTime) || ""), url: webUrl(en(e?.url)) || webUrl(en(p.url)) || "https://weather.gc.ca",
         publishedAt: en(e?.eventIssue?.timeStamp) || p.lastUpdated || null,
       });
     }
