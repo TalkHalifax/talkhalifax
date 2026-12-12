@@ -167,9 +167,6 @@ const EMPTY_ALL = '<div class="msg">Nothing developing right now. New stories ap
  *  Water and Roads ones, see LATEST_SKIP_TYPES) together as one feed, each the most recently updated first. */
 function renderHome() {
   renderBanners(); // the alert bar, and the "Right now" column with it
-  // Build 1 drew everything in #devCards; the sections below replace it
-  const dev = $("#devCards");
-  if (dev && !dev.hidden) { dev.hidden = true; dev.innerHTML = ""; delete dev.dataset.html; }
   const pinsSec = $("#pinsSec"), pinsBox = $("#pins"), pinsCount = $("#pinsCount");
   const feedSec = $("#feedSec"), feedBox = $("#feed");
   if (!S.stories) {
@@ -198,7 +195,7 @@ function renderHome() {
       <span class="tt">${esc(x.headline)}</span>
       ${x.dek ? `<span class="dk">${esc(x.dek)}</span>` : ""}`;
   const messages = r => {
-    const n = Number(r && r.messages) || 0;
+    const n = count(r && r.messages);
     return `<span class="pill${n ? "" : " zero"}">${n} ${n === 1 ? "message" : "messages"}${offline ? ", last seen" : ""}</span>`;
   };
   // A version 1 story has never changed, whatever its last-written time says (as in article.js)
@@ -211,7 +208,7 @@ function renderHome() {
     const note = changed(x) && x.updateNote
       ? `<span class="dk"><span class="upd">Latest update</span> · ${esc(x.updateNote)}</span>` : "";
     // Viewer count: everyone with the story open, live when online, the last count we saw when offline
-    const here = Number(r.here) || 0, who = here === 1 ? "person" : "people";
+    const here = count(r.here), who = here === 1 ? "person" : "people";
     const viewers = offline
       ? `<span class="viewers" aria-label="${here} ${who} here when last seen">${VIEWER_SVG}<b>${here}</b> last seen</span>`
       : `<span class="viewers${here ? " on" : ""}" aria-label="${here} ${who} here now">${VIEWER_SVG}<b>${here}</b></span>`;

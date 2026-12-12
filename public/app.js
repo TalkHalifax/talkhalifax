@@ -12,7 +12,7 @@ import { renderProfile } from "./views/profile.js";
 
 const TZ = "America/Halifax";
 const $ = s => document.querySelector(s);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const linkify = s => esc(s)
   .replace(/\b((?:engagehalifax|halifax|halifaxwater|novascotia)\.ca\/[A-Za-z0-9/_-]+)/g, '<a href="https://$1" target="_blank" rel="noopener">$1</a>')
   .replace(/(^|[^\d/-])(\d{3})-(\d{3})-(\d{4})(?![\d-])/g, '$1<a href="tel:+1$2$3$4">$2-$3-$4</a>');
