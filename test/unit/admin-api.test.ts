@@ -162,6 +162,7 @@ const METHODS = ["content", "dataSources", "jobs", "overview", "summary", "users
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("AdminApi's surface", () => {
+  // Admin contract: the admin Worker calls these six by name over PLATFORM. Renaming or removing one breaks admin, so admin changes first.
   it("has exactly six methods, and no fetch, getters or anything else", () => {
     const names = Object.getOwnPropertyNames(AdminApi.prototype).filter(n => n !== "constructor").sort();
     expect(names).toEqual([...METHODS]);
@@ -343,6 +344,8 @@ describe("AdminApi's arguments", () => {
   });
 });
 
+// Admin contract: the admin Worker maps "Bad request" to a 400 by its exact text. Changing it or "Something went wrong"
+// breaks admin, so admin changes first.
 describe("AdminApi's errors", () => {
   /** A database that refuses every query. */
   const refusing = () => {
@@ -365,33 +368,6 @@ describe("AdminApi's errors", () => {
     const a = api(refusing());
     await expect(call(a, "users", { role: "admin" })).rejects.toThrow(/^Bad request$/);
     await expect(call(a, "content", { screen: "Foo" })).rejects.toThrow(/^Bad request$/);
-  });
-});
-
-// The admin Worker (its own repo) calls these six methods by name over the PLATFORM binding, and maps "Bad request" to a
-// 400 by its exact text. Renaming or removing a method, or changing either message, breaks the admin site: change admin
-// first, and only then here. Adding a method doesn't fail this block.
-describe("AdminApi's contract with the admin Worker", () => {
-  const ADMIN_CALLS = ["summary", "overview", "users", "content", "dataSources", "jobs"];
-
-  it("still has each method the admin Worker calls", () => {
-    for (const m of ADMIN_CALLS) expect(typeof (AdminApi.prototype as unknown as Record<string, unknown>)[m], m).toBe("function");
-  });
-  it("refuses bad arguments with exactly Bad request", async () => {
-    for (const [m, args] of [["users", { role: "admin" }], ["content", { screen: "Foo" }]] as const) {
-      const err = await call(api(), m, args).then(() => null, (e: Error) => e);
-      expect(err, m).toBeInstanceOf(Error);
-      expect(err!.message, m).toBe("Bad request");
-    }
-  });
-  it("reports a database failure with exactly Something went wrong", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const broken = { ...env, DB: { prepare: () => { throw new Error("no database"); }, batch: () => { throw new Error("no database"); } } } as unknown as Env;
-    for (const m of ADMIN_CALLS) {
-      const err = await call(api(broken), m as keyof AdminApi).then(() => null, (e: Error) => e);
-      expect(err, m).toBeInstanceOf(Error);
-      expect(err!.message, m).toBe("Something went wrong");
-    }
   });
 });
 

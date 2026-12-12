@@ -1,4 +1,4 @@
-// The admin site's data, read-only, for the admin Worker to call over a service binding (admin split, phase 1).
+// The admin site's data, read-only, for the admin Worker to call over a service binding.
 // It has no address of its own: AdminApi is reachable only as a named entrypoint, never through fetch.
 // The admin site's queries live here: the admin Worker (its own repo) has none of its own and calls these methods. They
 // never return email addresses, password hashes, the journalist's private persona, or Google account ids.
