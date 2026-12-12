@@ -4,7 +4,7 @@
 // .test names, two push services) answer; anything else is counted as stray and fails the test.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { Env } from "../../src/env";
-import { alertKind, countRecipients, MAX_SEND, pushApi, sendNotice, sweepSubscriptions } from "../../src/push";
+import { alertKind, countRecipients, MAX_SEND, MIN_OK_SHARE, pushApi, sendNotice, sweepSubscriptions } from "../../src/push";
 import { DAY, HOUR, env, makeStory, storyRow } from "./helpers";
 
 declare global {
@@ -490,11 +490,14 @@ describe("sending a notice", () => {
     replies.set(worn.endpoint, 500);
     const quiet = await addSub(10, ["weather"], { quiet_start: 720, quiet_end: 840 });
     const other = await addSub(11, ["roads", "safety"]);
+    // Issue #159: eight more that get through, so at least half the service's deliveries do (9 of 17) and it counts as working
+    const fine = [];
+    for (let n = 12; n <= 19; n++) fine.push(await addSub(n));
 
     const r = await sendNotice(envOn, "weather-gale");
-    // NOT-1 D2: with one delivery through, 400, 403 and 413 now remove the subscription too
-    expect(r).toMatchObject({ sent: 1, failed: 3, removed: 5, kind: "weather" });
-    expect(sent.map(s => s.url).sort()).toEqual([...subs.map(s => s.endpoint), worn.endpoint].sort());
+    // NOT-1 D2: with deliveries through, 400, 403 and 413 now remove the subscription too
+    expect(r).toMatchObject({ sent: 9, failed: 3, removed: 5, kind: "weather" });
+    expect(sent.map(s => s.url).sort()).toEqual([...subs.map(s => s.endpoint), worn.endpoint, ...fine.map(s => s.endpoint)].sort());
     expect(sent.some(s => s.url === quiet.endpoint || s.url === other.endpoint)).toBe(false);
 
     expect(await row(subs[0].endpoint)).toMatchObject({ last_sent_at: Date.parse("2026-01-15T17:00:00Z"), failures: 0 });
@@ -533,12 +536,12 @@ describe("dead subscriptions don't linger (NOT-1 D2)", () => {
     return subs;
   };
 
-  it("when some delivery gets through, 400, 403, 404, 410 and 413 all remove the subscription", async () => {
+  it("when most deliveries get through, 400, 403, 404, 410 and 413 all remove the subscription", async () => {
     await makeStory("weather-gale", notice);
-    const subs = await withAnswers([201, 400, 403, 404, 410, 413]);
-    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 1, failed: 0, removed: 5 });
-    expect(await row(subs[0].endpoint)).not.toBeNull();
-    for (const s of subs.slice(1)) expect(await row(s.endpoint)).toBeNull();
+    const subs = await withAnswers([201, 201, 201, 201, 201, 201, 400, 403, 404, 410, 413]);
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 6, failed: 0, removed: 5 });
+    for (const s of subs.slice(0, 6)) expect(await row(s.endpoint)).not.toBeNull();
+    for (const s of subs.slice(6)) expect(await row(s.endpoint)).toBeNull();
   });
 
   // Issue #105: with nothing through at the service, a refusal no longer counts against the subscription either
@@ -602,19 +605,22 @@ describe("a refusal is judged against its own push service (NOT-1 N2)", () => {
   it.each([
     [400, "an earlier"], [403, "an earlier"], [413, "an earlier"],
     [400, "a later"], [403, "a later"], [413, "a later"],
-  ] as const)("a %i is removed when the same push service took a delivery in %s group of ten", async (code, when) => {
+  ] as const)("a %i is removed when the same push service took deliveries in %s group of ten", async (code, when) => {
     await makeStory("weather-gale", notice);
-    // Eleven at one push service, sent ten then one: the success and the refusal sit in different groups, with
-    // ordinary failures between them
+    // Twenty-one at one push service, sent ten, ten, then one: the refusal sits in a group with no success, and the
+    // successes (11 of 21, so the service counts as working) in other groups, with nine ordinary failures besides.
+    // An earlier: 1-11 get through, 12-20 fail, 21 is refused on its own. A later: 1 is refused, 2-10 fail, 11-21 get through.
+    const answer = (n: number) => when === "an earlier" ? (n <= 11 ? 201 : n <= 20 ? 500 : code) : (n === 1 ? code : n <= 10 ? 500 : 201);
     const subs = [];
-    for (let n = 1; n <= 11; n++) subs.push(await sub(n, n === 1 ? (when === "an earlier" ? 201 : code) : n === 11 ? (when === "an earlier" ? code : 201) : 500));
-    const refusedSub = when === "an earlier" ? subs[10] : subs[0];
-    const okSub = when === "an earlier" ? subs[0] : subs[10];
-    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 1, failed: 9, removed: 1 });
-    expect(sent.slice(10).map(s => s.url)).toEqual([subs[10].endpoint]); // the eleventh went out on its own, after the ten
+    for (let n = 1; n <= 21; n++) subs.push(await sub(n, answer(n)));
+    const refusedSub = when === "an earlier" ? subs[20] : subs[0];
+    const okSubs = when === "an earlier" ? subs.slice(0, 11) : subs.slice(10);
+    const failing = when === "an earlier" ? subs.slice(11, 20) : subs.slice(1, 10);
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 11, failed: 9, removed: 1 });
+    expect(sent.slice(20).map(s => s.url)).toEqual([subs[20].endpoint]); // the last went out on its own, after the twenty
     expect(await row(refusedSub.endpoint)).toBeNull();
-    expect(await row(okSub.endpoint)).toMatchObject({ failures: 0 });
-    for (const s of subs.slice(1, 10)) expect(await row(s.endpoint)).toMatchObject({ failures: 1 });
+    for (const s of okSubs) expect(await row(s.endpoint)).toMatchObject({ failures: 0 });
+    for (const s of failing) expect(await row(s.endpoint)).toMatchObject({ failures: 1 });
   });
 
   it("a success at an opaque origin counts for no push service", async () => {
@@ -699,6 +705,120 @@ describe("a push service that's down wipes no one (issue #105)", () => {
   });
 });
 
+describe("a push service that's degraded wipes no one (issue #159)", () => {
+  const notice = { kind: "notice", section: "Weather", headline: "Gale warning for Halifax", dek: "Winds gusting to 90 km/h tonight." };
+  /** `ok` subscribers that get through and one each for `others`, all at PUSH_HOST, every one starting at `failures`. */
+  const seed = async (ok: number, others: (number | "throw")[], failures = 1) => {
+    const through = [], rest = [];
+    for (let n = 1; n <= ok; n++) through.push(await addSub(n, ["weather"], { failures }));
+    for (const [i, answer] of others.entries()) {
+      const s = await addSub(ok + i + 1, ["weather"], { failures });
+      replies.set(s.endpoint, answer);
+      rest.push(s);
+    }
+    return { through, rest };
+  };
+
+  it("the threshold is half", () => expect(MIN_OK_SHARE).toBe(0.5));
+
+  it.each([503, 429, "throw"] as const)("one of ten through and nine failing (%s): no failures counted", async answer => {
+    await makeStory("weather-gale", notice);
+    const { through, rest } = await seed(1, Array(9).fill(answer));
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 1, failed: 9, removed: 0 });
+    expect(await row(through[0].endpoint)).toMatchObject({ failures: 0 });
+    for (const s of rest) expect(await row(s.endpoint)).toMatchObject({ failures: 1, last_sent_at: null });
+  });
+
+  it.each([400, 403, 413] as const)("one of ten through and nine refused (%i): nobody removed, no failures counted", async code => {
+    await makeStory("weather-gale", notice);
+    const { rest } = await seed(1, Array(9).fill(code));
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 1, failed: 9, removed: 0 });
+    expect(await rowCount()).toBe(10);
+    for (const s of rest) expect(await row(s.endpoint)).toMatchObject({ failures: 1 });
+  });
+
+  it("five degraded sends in a row leave a subscriber at four failures in place", async () => {
+    await makeStory("weather-gale", notice);
+    const { rest } = await seed(1, Array(9).fill(503), 4);
+    for (let i = 0; i < 5; i++) expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 1, failed: 9, removed: 0 });
+    expect(await rowCount()).toBe(10);
+    for (const s of rest) expect(await row(s.endpoint)).toMatchObject({ failures: 4 });
+  });
+
+  it("even when degraded, a 404 or 410 still removes", async () => {
+    await makeStory("weather-gale", notice);
+    const { rest } = await seed(1, [404, 410, 503, 503, 503, 503, 503, 503, 503]);
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 1, failed: 7, removed: 2 });
+    expect(await row(rest[0].endpoint)).toBeNull();
+    expect(await row(rest[1].endpoint)).toBeNull();
+    for (const s of rest.slice(2)) expect(await row(s.endpoint)).toMatchObject({ failures: 1 });
+  });
+
+  it("nine of ten through and one failing: that one is counted", async () => {
+    await makeStory("weather-gale", notice);
+    const { rest } = await seed(9, [503]);
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 9, failed: 1, removed: 0 });
+    expect(await row(rest[0].endpoint)).toMatchObject({ failures: 2 });
+  });
+
+  it("nine of ten through and one refused: that one is removed", async () => {
+    await makeStory("weather-gale", notice);
+    const { through, rest } = await seed(9, [403]);
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 9, failed: 0, removed: 1 });
+    expect(await row(rest[0].endpoint)).toBeNull();
+    for (const s of through) expect(await row(s.endpoint)).toMatchObject({ failures: 0 });
+  });
+
+  it("exactly half through counts; just under half doesn't", async () => {
+    await makeStory("weather-gale", notice);
+    // Five of ten: at the threshold, so the failure is counted and the refusal removed
+    let { rest } = await seed(5, [503, 503, 503, 503, 403]);
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 5, failed: 4, removed: 1 });
+    for (const s of rest.slice(0, 4)) expect(await row(s.endpoint)).toMatchObject({ failures: 2 });
+    expect(await row(rest[4].endpoint)).toBeNull();
+
+    // Five of eleven: just under, so nothing is counted and no one removed
+    await env.DB.prepare("DELETE FROM push_subs").run();
+    ({ rest } = await seed(5, [503, 503, 503, 503, 503, 403]));
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 5, failed: 6, removed: 0 });
+    for (const s of rest) expect(await row(s.endpoint)).toMatchObject({ failures: 1 });
+  });
+
+  it("each service is judged on its own share: a healthy one counts while a degraded one doesn't", async () => {
+    await makeStory("weather-gale", notice);
+    const { rest: degraded } = await seed(1, [503, 503, 403]); // one of four at PUSH_HOST
+    const okB = [await addSub(11, ["weather"], {}, PUSH_HOST_B), await addSub(12, ["weather"], {}, PUSH_HOST_B)];
+    const badB = await addSub(13, ["weather"], { failures: 1 }, PUSH_HOST_B), refusedB = await addSub(14, ["weather"], {}, PUSH_HOST_B);
+    replies.set(badB.endpoint, 503); replies.set(refusedB.endpoint, 403); // two of four at PUSH_HOST_B
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 3, failed: 4, removed: 1 });
+    for (const s of degraded) expect(await row(s.endpoint)).toMatchObject({ failures: 1 });
+    expect(await row(badB.endpoint)).toMatchObject({ failures: 2 });
+    expect(await row(refusedB.endpoint)).toBeNull();
+    for (const s of okB) expect(await row(s.endpoint)).toMatchObject({ failures: 0 });
+  });
+
+  it("an endpoint with no usable origin always counts, even when every service is degraded", async () => {
+    await makeStory("weather-gale", notice);
+    await seed(1, [503, 503, 503]);
+    const b = await browser();
+    await env.DB.prepare("INSERT INTO push_subs (endpoint, p256dh, auth, kinds, created_at, updated_at) VALUES (?, ?, ?, '[\"weather\"]', 1, 1)")
+      .bind(keep("not a url"), b.p256dh, b.auth).run();
+    expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 1, failed: 4, removed: 0 });
+    expect(await row("not a url")).toMatchObject({ failures: 1 });
+  });
+
+  it("fetch throwing for every delivery at every service counts nothing, removes no one, and reports them failed", async () => {
+    await makeStory("weather-gale", notice);
+    const subs = [];
+    for (let n = 1; n <= 4; n++) subs.push(await addSub(n, ["weather"], { failures: 4 }));
+    for (let n = 5; n <= 7; n++) subs.push(await addSub(n, ["weather"], { failures: 4 }, PUSH_HOST_B));
+    for (const s of subs) replies.set(s.endpoint, "throw");
+    for (let i = 0; i < 5; i++) expect(await sendNotice(envOn, "weather-gale")).toMatchObject({ sent: 0, failed: 7, removed: 0 });
+    expect(await rowCount()).toBe(7);
+    for (const s of subs) expect(await row(s.endpoint)).toMatchObject({ failures: 4, last_sent_at: null });
+  });
+});
+
 describe("sending doesn't break partway (NOT-1 D3)", () => {
   const notice = { kind: "notice", section: "Weather", headline: "Gale warning for Halifax", dek: "Winds gusting to 90 km/h tonight." };
 
@@ -751,18 +871,19 @@ describe("sending doesn't break partway (NOT-1 D3)", () => {
 
   it("writes everything in one batch at the end, and nothing outside it", async () => {
     await makeStory("weather-gale", notice);
-    const answers: (number | "throw")[] = [201, 201, 404, 500, "throw"];
-    for (let i = 0; i < answers.length; i++) { const s = await addSub(i + 1, ["weather"], { failures: i === 3 ? 4 : 0 }); replies.set(s.endpoint, answers[i]); }
+    // Three of six through: exactly half, so the service counts as working and the failures are counted (issue #159)
+    const answers: (number | "throw")[] = [201, 201, 201, 404, 500, "throw"];
+    for (let i = 0; i < answers.length; i++) { const s = await addSub(i + 1, ["weather"], { failures: i === 4 ? 4 : 0 }); replies.set(s.endpoint, answers[i]); }
     const w = watchDb();
     await w.DB.prepare("UPDATE stories SET dek = dek WHERE id = ?").bind("weather-gale").run(); // the watch sees a run() outside a batch
     expect(w.ran).toHaveLength(1);
     w.ran.length = 0;
     const r = await sendNotice({ ...envOn, DB: w.DB } as Env, "weather-gale");
-    expect(r).toEqual({ sent: 2, failed: 2, removed: 1, skipped: 0, kind: "weather" });
+    expect(r).toEqual({ sent: 3, failed: 2, removed: 1, skipped: 0, kind: "weather" });
     expect(w.ran.filter(sql => /push_subs|stories/.test(sql))).toEqual([]);
     expect(w.batches).toEqual([answers.length + 2]); // one write per recipient, the failures purge, push_count
-    expect(await rowCount()).toBe(3); // 404 removed; the one at four failures reached five and went
-    expect((await storyRow("weather-gale"))!.push_count).toBe(2);
+    expect(await rowCount()).toBe(4); // 404 removed; the one at four failures reached five and went
+    expect((await storyRow("weather-gale"))!.push_count).toBe(3);
   });
 
   it("the result has sent, failed, removed, kind and skipped, and nothing else", async () => {

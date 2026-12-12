@@ -15,6 +15,8 @@ const DEFAULT_KINDS: Kind[] = ["weather", "outages", "safety", "other"];
 // Browsers' push services. Anything else is refused, so the Worker never posts to an address a stranger chose.
 const PUSH_HOSTS = /(^|\.)(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com|wns2-[a-z0-9-]+\.notify\.windows\.com)$/;
 const TTL_S = 6 * 3600, MAX_FAILURES = 5;
+// A push service counts as working in a send only when at least this share of its deliveries got through (see sendNotice)
+export const MIN_OK_SHARE = 0.5;
 // Push services take about 4 KB once encrypted; the alert itself stays well under that
 const MAX_PAYLOAD_BYTES = 3000;
 // A subscription that hasn't been sent anything, or changed, in this long is assumed abandoned
@@ -135,27 +137,34 @@ export async function sendNotice(env: Env, id: string, opts: { cap?: number } = 
     const now = Date.now();
     for (const [sub, r] of batch) results.push([sub, r, now]);
   }
-  // A 400, 403 or 413 removes a subscription only if some other delivery in this send, to the same push service (the
-  // endpoint's origin), got through. 413 is about our payload, the same for everyone, and 400 or 403 is also what a bad
-  // VAPID key or token gets, or a push service that's having trouble: if every delivery to a service is refused, the
-  // fault is likely ours or its, so no one there is removed. An endpoint that won't parse, or has an opaque origin,
-  // never counts as a success at any service.
-  // A refusal or a failure (a 5xx, a timeout, a dropped connection) counts against a subscription only when another
-  // delivery in this send, to the same push service, got through. If nothing there did, the service is down or is
-  // turning us away, so its subscribers are left as they were instead of all reaching MAX_FAILURES together. A service
-  // with a single subscriber in a send therefore never counts that one's refusals or failures. An endpoint with no usable
-  // origin belongs to no push service, so its refusals and failures always count.
+  // What happens to a subscription whose delivery didn't get through:
+  // - 404 or 410 (gone): always removed. The push service says it no longer exists.
+  // - 400, 403 or 413 (refused): removed only if its push service (the endpoint's origin) was working in this send.
+  // - anything else (failed: a 5xx, a 429, a timeout, a dropped connection): failures + 1, again only if its push
+  //   service was working. MAX_FAILURES of those and it's removed.
+  // A push service was working in this send when another delivery to it got through, and at least MIN_OK_SHARE of all
+  // deliveries to it did. Otherwise it's down, degraded or turning us away (413 is about our payload, the same for
+  // everyone, and 400 or 403 is also what a bad VAPID key gets), so its subscribers are left as they were instead of
+  // all reaching MAX_FAILURES together. A service with a single subscriber in a send therefore never counts that one's
+  // refusals or failures. An endpoint that won't parse, or has an opaque origin, belongs to no push service: it never
+  // counts as a success anywhere, and its refusals and failures always count.
   const originOf = (endpoint: string) => { try { const o = new URL(endpoint).origin; return o === "null" ? null : o; } catch { return null; } };
-  const okOrigins = new Set<string>();
-  for (const [sub, r] of results) { const o = r === "ok" ? originOf(sub.endpoint) : null; if (o) okOrigins.add(o); }
-  const okHere = (sub: Sub) => { const o = originOf(sub.endpoint); return o !== null && okOrigins.has(o); };
-  const counts = (sub: Sub) => originOf(sub.endpoint) === null || okHere(sub);
+  const tally = new Map<string, { ok: number; all: number }>();
+  for (const [sub, r] of results) {
+    const o = originOf(sub.endpoint);
+    if (o === null) continue;
+    const t = tally.get(o) ?? { ok: 0, all: 0 };
+    t.all++; if (r === "ok") t.ok++;
+    tally.set(o, t);
+  }
+  const working = (sub: Sub) => { const o = originOf(sub.endpoint), t = o === null ? undefined : tally.get(o); return !!t && t.ok > 0 && t.ok / t.all >= MIN_OK_SHARE; };
+  const counts = (sub: Sub) => originOf(sub.endpoint) === null || working(sub);
   let sent = 0, failed = 0, removed = 0;
   // Every write goes in one batch at the end: one subrequest, and all or nothing
   const writes: D1PreparedStatement[] = [];
   for (const [sub, r, now] of results) {
     if (r === "ok") { sent++; writes.push(env.DB.prepare("UPDATE push_subs SET last_sent_at = ?, failures = 0 WHERE endpoint = ?").bind(now, sub.endpoint)); }
-    else if (r === "gone" || (r === "refused" && okHere(sub))) { removed++; writes.push(env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(sub.endpoint)); }
+    else if (r === "gone" || (r === "refused" && working(sub))) { removed++; writes.push(env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(sub.endpoint)); }
     else { failed++; if (counts(sub)) writes.push(env.DB.prepare("UPDATE push_subs SET failures = failures + 1 WHERE endpoint = ?").bind(sub.endpoint)); }
   }
   writes.push(env.DB.prepare("DELETE FROM push_subs WHERE failures >= ?").bind(MAX_FAILURES));
