@@ -121,7 +121,10 @@ export class ArticleRoom extends DurableObject<Env> {
       if (row.uid !== att.uid && att.role !== "moderator") return error("You can only delete your own messages.");
       this.ctx.storage.sql.exec("DELETE FROM messages WHERE id = ?", id);
       this.broadcast({ t: "del", id });
-      await this.env.DB.prepare("UPDATE message_index SET deleted = 1 WHERE id = ?").bind(id).run();
+      // Your own words are erased, not just hidden; a moderator's removal of someone else's keeps them
+      await this.env.DB.prepare(row.uid === att.uid
+        ? "UPDATE message_index SET deleted = 1, text = '' WHERE id = ?"
+        : "UPDATE message_index SET deleted = 1 WHERE id = ?").bind(id).run();
       await this.updateStats();
     }
   }
