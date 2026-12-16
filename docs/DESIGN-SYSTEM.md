@@ -71,7 +71,7 @@ uppercase, `.1em` tracking. Reading width stays under about 68ch.
 | Width | Layout |
 |---|---|
 | ≥ 1024px | Home is two columns, the main column plus the 320px "Right now" column on the right (32px gap, top-aligned), when the side column has content; otherwise the main column fills the width |
-| < 1024px | Home is one column with the tabs (All, News, Notices) at the top. All and News show the main column; Notices shows "Right now" in its place. At 1024px and up there are no tabs and both columns show |
+| < 1024px | Home is one column: the alert bar, Developing and Latest. "Right now" isn't shown |
 | ≥ 960px | Story with the chat docked on the right (`--chatw` 400px), full header nav |
 | < 960px | The chat becomes a bottom sheet; its header bar toggles it |
 | ≤ 760px | The tab bar at the bottom of the screen takes over from the header's sections and profile button; the header keeps the name and the weather |

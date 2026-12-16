@@ -490,7 +490,7 @@ try {
           current: [...(el?.querySelectorAll('[aria-current="page"]') ?? [])].map(b => b.dataset.go).join(",") };
       });
       const barText = b => `${b.shown ? "shown" : "not shown"}, ${b.top} to ${b.bottom} of ${b.inner}, current: ${b.current || "none"}`;
-      const barIs = (p, shown) => p.waitForFunction(want => ((document.getElementById("tabBar")?.getBoundingClientRect().height ?? 0) > 0) === want, { timeout: 5000 }, shown)
+      const barIs = (p, shown) => p.waitForFunction(want => { const b = document.getElementById("tabBar"); return (!!b && b.getBoundingClientRect().height > 0 && getComputedStyle(b).visibility === "visible") === want; }, { timeout: 5000 }, shown)
         .then(() => "", () => `the tab bar ${shown ? "didn't show" : "stayed"}`);
       const urgentIs = (p, want) => p.waitForFunction(w => document.getElementById("tabNotices")?.getAttribute("aria-label") === w, { timeout: 10000 }, want).then(() => "", () => `the Notices tab isn't labelled ${want}`);
 
@@ -767,6 +767,25 @@ try {
             const coarse = await p.evaluate(() => matchMedia("(pointer: coarse)").matches);
             why = why || await barIs(p, false);
             ok(!why && coarse, `${label}: while a reply is being written, the tab bar is out of the way`, why || `touch: ${coarse}`);
+            // With the keyboard closed and the box still focused, the Reply button can sit where the bar comes back. One real
+            // tap there must reach the button, not a bar that returns under the finger. The post itself is stubbed.
+            if (!why) await p.type("#cm-reply", "A reply that must not be lost");
+            const at = why ? null : await p.evaluate(() => {
+              window.__posts = []; window.__clicks = [];
+              const real = window.fetch;
+              window.fetch = (u, o) => o?.method === "POST" && String(u).endsWith("/comments")
+                ? (window.__posts.push(JSON.parse(o.body).text), Promise.resolve(new Response('{"error":"Held back by the check"}', { status: 500, headers: { "content-type": "application/json" } }))) : real(u, o);
+              document.addEventListener("click", e => window.__clicks.push(e.target.closest("button")?.textContent.trim() ?? e.target.tagName), true);
+              const btn = document.querySelector("#cm-reply").closest(".c-compose").querySelector(".btn");
+              const mid = () => { const r = btn.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+              window.scrollBy({ top: mid().y - (innerHeight - 28), behavior: "instant" });
+              return { ...mid(), high: innerHeight, focused: document.activeElement?.id };
+            });
+            if (at) await p.touchscreen.tap(at.x, at.y);
+            why = why || await p.waitForFunction(() => window.__posts.length > 0, { timeout: 3000 }).then(() => "", () => "the tap didn't reach the Reply button");
+            const tap = await p.evaluate(() => ({ posts: window.__posts, clicks: window.__clicks, hash: location.hash, text: document.querySelector("#cm-reply")?.value ?? null }));
+            ok(!why && at.y > at.high - 56 && at.focused === "cm-reply" && tap.posts.length === 1 && tap.hash === "#article-e2e-api-archived" && tap.text === "A reply that must not be lost",
+              `${label}: a tap on Reply where the tab bar comes back reaches the button, and the words stay`, why || JSON.stringify({ at, tap }));
             await p.evaluate(() => document.activeElement?.blur());
             const back = await barIs(p, true);
             const box = await p.evaluate(() => {

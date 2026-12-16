@@ -520,10 +520,11 @@ header .wx:not([hidden]) + .hnav { margin-left: 0; }
 @media (max-width: 760px) {
   .tabbar { position: fixed; z-index: 8; left: 0; right: 0; bottom: 0; box-sizing: border-box; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
     height: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
-    border-top: 1px solid var(--line); background: var(--surface-solid); }
+    border-top: 1px solid var(--line); background: var(--surface-solid); transition: visibility 0s .4s; }
   .tabbar button { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
     font-size: 12px; font-weight: 500; line-height: 16px; white-space: nowrap; color: var(--ink-muted); -webkit-tap-highlight-color: transparent; }
   .tabbar button[aria-current="page"] { color: var(--ink); font-weight: 700; }
+  .tabbar button:active { color: var(--ink); }
   .tabbar button:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; border-radius: var(--radius-s); }
   .tab-i { position: relative; width: 24px; height: 24px; }
   .tab-i svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -542,8 +543,10 @@ header .wx:not([hidden]) + .hnav { margin-left: 0; }
   body:not(.live-chat) .page-note:not(.top) { bottom: calc(16px + var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); }
 }
 /* While someone types on a touch phone the bar is gone, so it can't cover the field or ride up on the keyboard. It follows
-   focus itself, so it comes back even when the focused field is removed from the page. */
-@media (max-width: 760px) and (pointer: coarse) { body:has(:read-write:focus) .tabbar { display: none; } }
+   focus itself, so it comes back even when the focused field is removed from the page. It goes at once but comes back
+   0.4 s later (the delay on .tabbar): a tap on the button beside the field moves focus first, and a bar back at once
+   would land under the finger and take the tap. */
+@media (max-width: 760px) and (pointer: coarse) { body:has(:read-write:focus) .tabbar { visibility: hidden; transition: none; } }
 #pins, #feed { position: relative; }
 .card.ghost { position: absolute; margin: 0; pointer-events: none; z-index: 1; }
 /* LIVE sits in a 12px label head, and only when its section holds a developing card */

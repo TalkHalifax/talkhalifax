@@ -482,6 +482,7 @@ show(shared ? "article-" + shared[1] : location.hash.slice(1) || "home");
 Promise.all([loadMe(), loadStories(), loadAlerts(), loadWeather()]);
 // Home numbers ("2 here now", message counts) refresh while the page is visible
 setInterval(() => { if (!document.hidden && (S.current === "home" || S.current === "articles" || S.current === "notices")) loadStories(); }, 20000);
-setInterval(() => { if (!document.hidden) { loadAlerts(); loadWeather(); } }, 10 * 60000);
+// The tab bar's urgent mark shows on every page, so stories refresh everywhere now and then too
+setInterval(() => { if (!document.hidden) { loadStories(); loadAlerts(); loadWeather(); } }, 10 * 60000);
 
 export { $, esc, linkify, fmt, hm, shortDate, fullDate, ago, S, reported, PERSON_SVG, hue, avatar, tms, loadingMsg, reducedMotion, chatHidden, setChatHidden, applyChatState, wireChat, back, lazy, openAlerts, goTo, loadStories, loadMe, HEART_SVG, likeLabel, likeButton, showNote, SHARE_ICON };
