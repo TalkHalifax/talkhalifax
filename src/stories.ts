@@ -116,7 +116,7 @@ const TIME_WORDS = /\b[ap]\.m\.|\b(am|pm|monday|tuesday|wednesday|thursday|frida
 /** The text with its numbers, times and dates blanked out, so two versions that differ only in those compare equal. */
 const shape = (v: unknown) => String(v ?? "").toLowerCase().replace(TIME_WORDS, "#").replace(/\d[\d,.:+-]*/g, "#").replace(/#(\W*#)+/g, "#").replace(/\s+/g, " ").trim();
 function numberOnly(current: Record<string, unknown>, cols: Record<string, unknown>) {
-  const changed = Object.keys(cols).filter(c => String(cols[c]) !== String(current[c] ?? ""));
+  const changed = Object.keys(cols).filter(c => String(cols[c] ?? "") !== String(current[c] ?? ""));
   return changed.length > 0 && changed.every(c => NUMBER_ONLY_FIELDS.has(c) && shape(cols[c]) === shape(current[c]));
 }
 

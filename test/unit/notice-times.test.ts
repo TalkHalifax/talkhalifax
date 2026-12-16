@@ -196,6 +196,11 @@ describe("an urgent notice can't have times, so it never reads as over by itself
       expect((await storyRow(id))!.headline).toBe(next);
     }
   });
+  it("treats clearing times it doesn't have as no change, so numbers still publish at once", async () => {
+    await makeStory("ns-power-outages-2026-12-20", { kind: "notice", headline: "9,884 customers without power" });
+    const change = { headline: "42 customers without power", startsAt: null, endsAt: null };
+    expect((await saveStory(withTelegram(), "ns-power-outages-2026-12-20", change, { mode: "update" })).autoApplied).toBeTruthy();
+  });
 });
 
 describe("the schedule in the editor's Telegram messages", () => {
