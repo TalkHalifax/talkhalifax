@@ -378,18 +378,21 @@ try {
       await p.close();
     }
 
-    // The weather: in the header on desktop, at the bottom of the menu on phones, and it never pushes the page sideways
+    // The weather: in the header, left of the sections on desktop and at the right on phones (#185), where it takes the
+    // profile button's place; and it never pushes the page sideways
     {
       const p = await open("home");
       await p.waitForSelector("#hdrWx:not([hidden])", { timeout: 5000 }).catch(() => {});
       const shown = await p.evaluate(() => { const r = document.getElementById("hdrWx").getBoundingClientRect(); return r.width > 0 && r.height > 0; });
-      ok(shown === (width >= 761), `${label}: the header ${width >= 761 ? "shows" : "leaves out"} the weather`);
+      ok(shown, `${label}: the header shows the weather`);
       ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${label}: the header fits`);
       if (width < 761) {
-        await p.click("#meBtn");
-        await p.waitForFunction(() => (document.querySelector("#navDrawer .wx")?.innerText || "").includes("15°C"), { timeout: 10000 }).catch(() => {});
-        const line = await p.evaluate(() => document.querySelector("#navDrawer .wx")?.innerText || "");
-        ok(line.includes("15°C"), `${label}: the menu shows the weather`, line);
+        const got = await p.evaluate(() => {
+          const a = document.getElementById("hdrWx"), r = a.getBoundingClientRect(), me = document.getElementById("meBtn");
+          return { text: a.innerText.trim(), gap: Math.round(innerWidth - r.right), height: Math.round(r.height), me: !!me, meShown: (me?.getBoundingClientRect().width ?? 0) > 0 };
+        });
+        ok(got.text === "15°C" && got.gap <= 20 && got.height >= 44, `${label}: the weather is at the right of the header, a 44px target`, JSON.stringify(got));
+        ok(got.me && !got.meShown, `${label}: the header's profile button is in the page but not shown`, JSON.stringify(got));
       } else {
         ok((await p.evaluate(() => document.getElementById("hdrWx").innerText)).includes("Feels like 15°C"), `${label}: it reads as feels like`);
       }
@@ -411,7 +414,7 @@ try {
       await p.close();
     }
 
-    // #129: the links to the home page say Home. The header link (desktop), the menu link (phone), the footer link, the
+    // #129: the links to the home page say Home. The header link (desktop), the Home tab (phone), the footer link, the
     // story back buttons, and Home's own heads, which still say Developing. Every click is a real one, and every read
     // after a click waits for the state it expects first.
     {
@@ -425,26 +428,17 @@ try {
         ok(!why && text === "Home" && got.home && got.hash === "#home" && got.current === "page", `${label}: the header link to Home says Home, and opens Home as the current page`, why || `"${text}", ${JSON.stringify(got)}`);
         await p.close();
       }
-      // T2: on a phone the menu's link reads Home with the LIVE count, opens Home, closes the menu, and is current after
+      // T2: on a phone the Home tab reads Home, with no count (#185), and opens Home as the current page
       if (width === 375) {
         const p = await open("articles");
-        // The menu counts LIVE from the stories, so wait until they're in (Articles shows them; #pins fills only on Home)
+        // Wait until the stories are in (Articles shows them), so a count would have had its chance to show
         await p.waitForSelector('#articles [data-article="e2e-article"]', { timeout: 10000 }).catch(() => {});
-        const openMenu = async () => (await tryClick(p, "#meBtn")) || p.waitForFunction(() => document.getElementById("navDrawer")?.open === true, { timeout: 5000 }).then(() => "", () => "the menu didn't open");
-        let why = await openMenu();
-        const link = await p.evaluate(() => {
-          const a = document.querySelector('#navDrawer .dr-link[data-go="home"]');
-          return { found: !!a, text: [...(a?.childNodes ?? [])].find(n => n.nodeType === 3)?.textContent.trim() ?? "", live: a?.querySelector(".n")?.textContent.trim() ?? "" };
-        });
-        ok(!why && link.found && link.text === "Home" && link.live === "3 LIVE", `${label}: the menu's Home link says Home, with 3 LIVE`, why || JSON.stringify(link));
-        // The menu slides in (styles.css: .drawer[open] runs dr-in for .28s, its ::backdrop dr-fade); click only once it has stopped
-        why = why || await p.waitForFunction(() => document.getElementById("navDrawer")?.getAnimations({ subtree: true }).length === 0, { timeout: 5000 }).then(() => "", () => "the menu's slide-in didn't finish");
-        why = why || await tryClick(p, '#navDrawer .dr-link[data-go="home"]');
-        if (!why) why = await p.waitForFunction(() => document.getElementById("home")?.hidden === false && document.getElementById("navDrawer")?.open === false, { timeout: 5000 }).then(() => "", () => "Home didn't show with the menu closed");
-        const went = await p.evaluate(() => ({ home: document.getElementById("home")?.hidden === false, closed: document.getElementById("navDrawer")?.open === false }));
-        if (!why) why = await openMenu();
-        const current = await p.evaluate(() => document.querySelector('#navDrawer .dr-link[data-go="home"]')?.getAttribute("aria-current") ?? "");
-        ok(!why && went.home && went.closed && current === "page", `${label}: the menu's Home link opens Home, closes the menu, and is the current page when reopened`, why || `${JSON.stringify(went)}, aria-current ${current}`);
+        const HOME = '#tabBar [data-go="home"]';
+        const before = await p.evaluate(sel => { const b = document.querySelector(sel); return { text: b?.innerText.trim() ?? "", current: b?.getAttribute("aria-current") ?? "" }; }, HOME);
+        ok(before.text === "Home" && before.current === "", `${label}: the Home tab says Home and nothing else, and isn't current on Articles`, JSON.stringify(before));
+        const why = (await tryClick(p, HOME)) || await shownView(p, "home");
+        const got = await p.evaluate(sel => ({ home: document.getElementById("home")?.hidden === false, hash: location.hash, current: document.querySelector(sel)?.getAttribute("aria-current") ?? "" }), HOME);
+        ok(!why && got.home && got.hash === "#home" && got.current === "page", `${label}: the Home tab opens Home as the current page`, why || JSON.stringify(got));
         await p.close();
       }
       // T3: the footer link reads Home
@@ -473,16 +467,336 @@ try {
         const settled = await backOf("e2e-article", "A story that has settled"), notice = await backOf("e2e-notice", "A notice about a road");
         ok(settled === "← Articles" && notice === "← Notices", `${label}: a settled story goes back to Articles, a notice to Notices`, `${settled} | ${notice}`);
       }
-      // T5 and T6: Home's heads still say Developing; nothing on Home, or in the phone's menu, says Developing Stories
+      // T5 and T6: Home's heads still say Developing; nothing on Home, or in the phone's tab bar, says Developing Stories
       {
         const p = await open("home");
         await p.waitForSelector('#pins [data-article="e2e-developing"]', { timeout: 10000 }).catch(() => {});
         const heads = await p.evaluate(() => ({ sec: document.getElementById("pinsH")?.textContent.trim() ?? "", h1: document.querySelector("#home h1")?.textContent.trim() ?? "" }));
         ok(heads.sec === "Developing" && heads.h1 === "Developing and latest stories", `${label}: Home's section head still reads Developing, and its h1 Developing and latest stories`, `${heads.sec} | ${heads.h1}`);
-        const why = width === 375 ? (await tryClick(p, "#meBtn")) || await p.waitForFunction(() => document.getElementById("navDrawer")?.open === true, { timeout: 5000 }).then(() => "", () => "the menu didn't open") : "";
+        const why = width === 375 ? await p.waitForSelector("#tabBar", { visible: true, timeout: 5000 }).then(() => "", () => "the tab bar didn't show") : "";
         const old = await p.evaluate(() => ({ pins: !!document.querySelector('#pins [data-article="e2e-developing"]'), text: document.body.innerText.includes("Developing Stories"), all: document.body.textContent.includes("Developing Stories") }));
-        ok(!why && old.pins && !old.text && !old.all, `${label}: nothing on Home or in the menu says Developing Stories`, why || JSON.stringify(old));
+        ok(!why && old.pins && !old.text && !old.all, `${label}: nothing on Home or in the tab bar says Developing Stories`, why || JSON.stringify(old));
         await p.close();
+      }
+    }
+
+    // #185: the phone tab bar, at 760px and under on every view but a story with a live chat, and never above 760px.
+    // The seed has two urgent notices: the boil-water advisory and the wind warning.
+    {
+      const URGENT = "Notices, 2 urgent";
+      const bar = p => p.evaluate(() => {
+        const el = document.getElementById("tabBar"), r = el?.getBoundingClientRect();
+        return { shown: !!r && r.width > 0 && r.height > 0, top: r?.top ?? 0, bottom: r?.bottom ?? 0, inner: innerHeight,
+          current: [...(el?.querySelectorAll('[aria-current="page"]') ?? [])].map(b => b.dataset.go).join(",") };
+      });
+      const barText = b => `${b.shown ? "shown" : "not shown"}, ${b.top} to ${b.bottom} of ${b.inner}, current: ${b.current || "none"}`;
+      const barIs = (p, shown) => p.waitForFunction(want => { const b = document.getElementById("tabBar"); return (!!b && b.getBoundingClientRect().height > 0 && getComputedStyle(b).visibility === "visible") === want; }, { timeout: 5000 }, shown)
+        .then(() => "", () => `the tab bar ${shown ? "didn't show" : "stayed"}`);
+      const urgentIs = (p, want) => p.waitForFunction(w => document.getElementById("tabNotices")?.getAttribute("aria-label") === w, { timeout: 10000 }, want).then(() => "", () => `the Notices tab isn't labelled ${want}`);
+
+      // Every view: where the bar shows, and which tab is current (criteria 1 and 2)
+      {
+        const bad = [];
+        for (const [hash, tab, headline] of [["home", "home"], ["notices", "notices"], ["events", "events"], ["transit", "transit"], ["profile", "profile"], ["alerts", "profile"],
+          ["articles", ""], ["privacy", ""], ["user-nobody", ""], ["article-e2e-article", "", "A story that has settled"], ["article-e2e-notice", "", "A notice about a road"]]) {
+          const p = await open(hash);
+          if (headline) await heading(p, headline);
+          const b = await bar(p);
+          if (b.current !== tab || b.shown !== (width <= 760) || (b.shown && Math.abs(b.bottom - b.inner) > 1)) bad.push(`#${hash}: ${barText(b)}`);
+          await p.close();
+        }
+        ok(!bad.length, width <= 760 ? `${label}: the tab bar is at the bottom of every view but a live chat's, with the right tab current, or none` : `${label}: the tab bar never shows`, bad.join("; "));
+      }
+
+      // All articles ends Latest at every width: 44px, opens Articles, and goes when Latest does (criterion 9)
+      {
+        const p = await open("home");
+        await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
+        const ALL = '#feedSec a.more[href="#articles"][data-go="articles"]';
+        const got = await p.evaluate(async sel => {
+          try {
+            const a = document.querySelector(sel), h = () => a?.getBoundingClientRect().height ?? 0;
+            const out = { text: a?.textContent.trim() ?? "", height: h(), last: !!a && a === document.getElementById("feedSec").lastElementChild };
+            const [{ S }, { renderHome }] = await Promise.all([import(`${location.origin}/app.js`), import(`${location.origin}/views/home.js`)]);
+            const real = S.stories;
+            try { S.stories = []; renderHome(); out.empty = h(); } finally { S.stories = real; renderHome(); }
+            return out;
+          } catch (e) { return { why: String(e?.message ?? e) }; }
+        }, ALL);
+        ok(!got.why && got.text === "All articles" && got.height >= 44 && got.last && got.empty === 0, `${label}: Latest ends with a 44px All articles link, gone when Latest is`, JSON.stringify(got));
+        const why = (await tryClick(p, ALL)) || await p.waitForFunction(() => document.getElementById("articles")?.hidden === false, { timeout: 5000 }).then(() => "", () => "Articles didn't show");
+        ok(!why, `${label}: All articles opens Articles`, why || await view(p));
+        await p.close();
+      }
+
+      if (width === 1280) {
+        // Above 760px the header's profile button still opens the profile
+        const p = await open("home");
+        const why = (await tryClick(p, "#meBtn")) || await p.waitForFunction(() => document.getElementById("profile")?.hidden === false, { timeout: 5000 }).then(() => "", () => "the profile didn't show");
+        const b = await bar(p);
+        ok(!why && await p.evaluate(() => document.getElementById("meBtn")?.getAttribute("aria-current") === "page") && !b.shown, `${label}: the header's profile button opens the profile`, why || barText(b));
+        await p.close();
+      }
+
+      if (width === 375) {
+        // The bar itself, at 320, 375 and 760px, and gone at 761 (criteria 1, 2, 4 and 10)
+        {
+          const p = await open("home");
+          const labelled = await urgentIs(p, URGENT);
+          await p.evaluate(() => document.fonts.ready.then(() => true));
+          for (const w of [320, 375, 760]) {
+            await p.setViewport({ width: w, height, isMobile: true, hasTouch: true });
+            await p.waitForFunction(x => innerWidth === x, { timeout: 5000 }, w).catch(() => {});
+            const s = await p.evaluate(() => {
+              const nav = document.getElementById("tabBar");
+              const tabs = [...(nav?.querySelectorAll(":scope > button[data-go]") ?? [])].map(b => {
+                const t = b.getBoundingClientRect(), name = b.lastElementChild, n = name.getBoundingClientRect(), cs = getComputedStyle(name);
+                return { name: name.innerText.trim(), go: b.dataset.go, width: t.width, height: t.height, icon: (b.querySelector("svg")?.getBoundingClientRect().height ?? 0) > 0,
+                  fits: n.left >= t.left && n.right <= t.right && n.height <= parseFloat(cs.lineHeight) + 1, weight: Number(cs.fontWeight), fill: getComputedStyle(b.querySelector(".f")).fill, current: b.getAttribute("aria-current") === "page" };
+              });
+              return { tag: nav?.tagName ?? "", label: nav?.getAttribute("aria-label") ?? "", others: [...document.querySelectorAll("nav")].filter(n => n !== nav).map(n => n.getAttribute("aria-label")),
+                background: nav ? getComputedStyle(nav).backgroundColor : "", wide: document.documentElement.scrollWidth > innerWidth, tabs };
+            });
+            ok(s.tag === "NAV" && !!s.label && !s.others.includes(s.label) && s.tabs.map(t => `${t.name}:${t.go}`).join(" ") === "Home:home Notices:notices Events:events Transit:transit You:profile" && s.tabs.every(t => t.icon), `${w}: the tab bar is a nav with its own name and five tabs, each an icon and a name`, JSON.stringify(s));
+            ok(s.tabs.length === 5 && s.tabs.every(t => t.height >= 44 && t.width >= 44 && Math.abs(t.width - s.tabs[0].width) <= 1 && t.fits) && !s.wide, `${w}: the tabs are 44px targets of equal width, and no name wraps or is cut off`, s.tabs.map(t => `${t.name} ${t.width}x${t.height} ${t.fits ? "fits" : "doesn't fit"}`).join(", "));
+            if (w === 375) {
+              const on = s.tabs.filter(t => t.current), off = s.tabs.filter(t => !t.current);
+              ok(on.length === 1 && on[0].go === "home" && on[0].fill !== "none" && off.every(t => t.fill === "none" && t.weight < on[0].weight), `${label}: the current tab has a filled icon and a heavier name, not only another colour`, JSON.stringify(s.tabs));
+              ok(/^rgb\(/.test(s.background), `${label}: the tab bar is solid, so nothing shows through its names`, s.background);
+            }
+          }
+          await p.setViewport({ width: 761, height, isMobile: true, hasTouch: true });
+          const why = await barIs(p, false);
+          ok(!why, "761: the tab bar doesn't show", why);
+          await p.setViewport({ width, height, isMobile: true, hasTouch: true });
+          // A real Tab key, so the ring is the keyboard's
+          await p.evaluate(() => document.querySelector('#tabBar [data-go="home"]')?.focus());
+          await p.keyboard.press("Tab");
+          const ring = await p.evaluate(() => { const b = document.activeElement, cs = getComputedStyle(b); return { id: b.id, style: cs.outlineStyle, width: cs.outlineWidth }; });
+          ok(ring.id === "tabNotices" && ring.style === "solid" && ring.width === "2px", `${label}: a tab reached by keyboard has a focus ring`, JSON.stringify(ring));
+
+          // The urgent mark follows the stories and alerts without touching focus or rebuilding the tab. The page's own
+          // loadStories, with its answer stubbed: no stories leaves the wind warning, then no alerts leaves nothing
+          const mark = await p.evaluate(async () => {
+            const tab = document.getElementById("tabNotices"), icon = tab.querySelector("svg"), real = window.fetch;
+            try {
+              const { S, loadStories } = await import(`${location.origin}/app.js`);
+              const read = () => ({ label: tab.getAttribute("aria-label"), dot: document.getElementById("tabUrgent").getBoundingClientRect().width, kept: document.activeElement === tab && tab.isConnected && tab.querySelector("svg") === icon });
+              const alerts = S.alerts, out = { start: read() };
+              try {
+                window.fetch = (url, ...rest) => String(url).endsWith("/api/stories") ? Promise.resolve(new Response('{"stories":[]}', { headers: { "content-type": "application/json" } })) : real(url, ...rest);
+                await loadStories(); out.one = read();
+                S.alerts = { items: [] };
+                await loadStories(); out.none = read();
+              } finally { window.fetch = real; S.alerts = alerts; }
+              await loadStories(); out.back = read();
+              return out;
+            } catch (e) { return { why: String(e?.message ?? e) }; }
+          });
+          const marked = (m, text) => !!m && m.label === text && (text ? m.dot >= 6 : m.dot === 0) && m.kept;
+          ok(!labelled && !mark.why && marked(mark.start, URGENT), `${label}: the Notices tab has a mark, and says Notices, 2 urgent`, labelled || JSON.stringify(mark));
+          ok(!mark.why && marked(mark.one, "Notices, 1 urgent") && marked(mark.none, null) && marked(mark.back, URGENT), `${label}: the urgent mark follows a reload, keeping the tab and its focus`, JSON.stringify(mark));
+          await p.close();
+        }
+
+        // Tapping a tab opens its section; tapping the current one goes to the top (criteria 2 and 3)
+        {
+          const p = await open("home");
+          const bad = [];
+          for (const go of ["notices", "events", "transit", "profile", "home"]) {
+            const why = (await tryClick(p, `#tabBar [data-go="${go}"]`)) || await p.waitForFunction(id => document.getElementById(id)?.hidden === false, { timeout: 5000 }, go).then(() => "", () => "it didn't open");
+            const b = await bar(p);
+            if (why || b.current !== go) bad.push(`${go}: ${why || barText(b)}`);
+          }
+          ok(!bad.length, `${label}: each tab opens its section and becomes the current one; You opens the profile`, bad.join("; "));
+          await p.waitForSelector("#feed .latest-card", { timeout: 10000 }).catch(() => {});
+          const from = await p.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); return scrollY; });
+          const why = (await tryClick(p, '#tabBar [data-go="home"]')) || await p.waitForFunction(() => scrollY === 0, { timeout: 5000 }).then(() => "", () => "it didn't go to the top");
+          ok(!why && from > 0, `${label}: tapping the current tab goes to the top`, why || `from ${from}px`);
+          await p.close();
+        }
+
+        // The You tab, signed out, then with a stubbed reader whose name and photo address hold markup (criterion 3)
+        {
+          const you = p => p.evaluate(() => {
+            const t = document.getElementById("tabYou"), me = document.getElementById("tabMe");
+            return { name: t.getAttribute("aria-label") ?? t.innerText.trim(), icon: t.querySelector(".tab-i > svg").getBoundingClientRect().width > 0, me: me.getBoundingClientRect().width > 0,
+              initial: me.textContent.trim(), photo: me.querySelector("img")?.getAttribute("src") ?? "", bold: t.querySelectorAll("b").length };
+          });
+          const out = await open("home");
+          await out.waitForSelector('#meBtn[aria-label="Sign in"]', { timeout: 10000 }).catch(() => {});
+          const o = await you(out);
+          ok(o.name === "You" && o.icon && !o.me, `${label}: signed out, the You tab is the person icon`, JSON.stringify(o));
+          await out.close();
+          for (const [what, avatarUrl] of [["initial", ""], ["photo", '/icons/icon-192.png?"><b>x</b>']]) {
+            const p = await browser.newPage();
+            p.on("pageerror", e => errors.push(`${label} #home (stubbed reader): ${e.message}`));
+            await p.setViewport({ width, height, isMobile: true, hasTouch: true });
+            await p.setBypassServiceWorker(true);
+            await p.setRequestInterception(true);
+            p.on("request", r => {
+              let path = "";
+              try { path = new URL(r.url()).pathname; } catch { /* not a URL: let it through */ }
+              if (path === "/api/me") return r.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ user: { id: "u_stub", name: "<b>x</b>", role: "member", banned: false, password: true, avatarUrl }, providers: { password: true } }) }).catch(() => {});
+              r.continue().catch(() => {});
+            });
+            await p.goto(`${B}/#home`, { waitUntil: "load" });
+            await p.waitForFunction(() => document.getElementById("tabMe")?.hidden === false, { timeout: 10000 }).catch(() => {});
+            const s = await you(p);
+            ok(s.name === "You, signed in as <b>x</b>" && s.me && !s.icon && s.bold === 0 && s.photo === avatarUrl && s.initial === (avatarUrl ? "" : "<"), `${label}: signed in, the You tab shows the reader's ${what}, as text and never as markup`, JSON.stringify(s));
+            await p.close();
+          }
+        }
+
+        // A reading over 3 hours old isn't shown, and the header keeps its height without it (criterion 5)
+        {
+          const p = await browser.newPage();
+          p.on("pageerror", e => errors.push(`${label} #home (old weather): ${e.message}`));
+          await p.setViewport({ width, height, isMobile: true, hasTouch: true });
+          await p.setBypassServiceWorker(true);
+          await p.setRequestInterception(true);
+          p.on("request", r => {
+            let path = "";
+            try { path = new URL(r.url()).pathname; } catch { /* not a URL: let it through */ }
+            if (path === "/api/weather") return r.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ weather: { ...JSON.parse(WEATHER), observedAt: hoursBefore(4) } }) }).catch(() => {});
+            r.continue().catch(() => {});
+          });
+          const answer = p.waitForResponse(r => r.url() === `${B}/api/weather`, { timeout: 10000 }).then(() => "", () => "the weather was never asked for");
+          await p.goto(`${B}/#privacy`, { waitUntil: "load" });
+          const why = await answer;
+          // A deliberate pause, not a wait for data: it gives the old reading time to show, so not seeing it proves it doesn't
+          await wait(300);
+          const got = await p.evaluate(() => ({ shown: document.getElementById("hdrWx").getBoundingClientRect().width > 0, header: document.querySelector("header > .wrap").getBoundingClientRect().height }));
+          ok(!why && !got.shown && got.header === 64, `${label}: an old weather reading isn't shown, and the header keeps its height`, why || JSON.stringify(got));
+          await p.close();
+        }
+
+        // A live chat's bar has the bottom of the screen; the tab bar is back once there's no chat (criterion 6)
+        {
+          const p = await open("article-e2e-developing");
+          await heading(p, "A story still developing");
+          const chat = () => p.evaluate(() => { const r = document.getElementById("chat")?.getBoundingClientRect(); return r ? Math.round(innerHeight - r.top) : 0; });
+          let why = await barIs(p, false);
+          const px = await chat();
+          ok(!why && px === 62, `${label}: on a story with a live chat the tab bar is hidden and the chat's 62px bar is at the bottom`, why || `${px}px of chat`);
+          const turns = [];
+          for (const [w, h] of [[812, 375], [375, 812], [760, 900], [375, 812]]) {
+            await p.setViewport({ width: w, height: h, isMobile: true, hasTouch: true });
+            await p.waitForFunction(x => innerWidth === x, { timeout: 5000 }, w).catch(() => {});
+            if ((await bar(p)).shown) turns.push(`${w}x${h}`);
+          }
+          ok(!turns.length, `${label}: it stays hidden there through turns and resizes`, turns.join(", "));
+          // The story settles while open: storyClosed, from the page's own module, is what the chat's "closed" message calls.
+          // Its answer is stubbed, so the story itself doesn't change
+          const restage = stage => p.evaluate(async want => {
+            const real = window.fetch;
+            try {
+              const { storyClosed } = await import(`${location.origin}/views/article.js`);
+              window.fetch = async (url, ...rest) => {
+                const r = await real(url, ...rest);
+                if (!String(url).endsWith("/api/stories/e2e-developing")) return r;
+                const d = await r.json();
+                return new Response(JSON.stringify({ story: { ...d.story, stage: want } }), { headers: { "content-type": "application/json" } });
+              };
+              await storyClosed("e2e-developing");
+              return "";
+            } catch (e) { return String(e?.message ?? e); } finally { window.fetch = real; }
+          }, stage);
+          why = await restage("archived") || await barIs(p, true);
+          const settled = await p.evaluate(() => ({ chat: !!document.getElementById("chat"), comments: !!document.getElementById("cmList") }));
+          ok(!why && !settled.chat && settled.comments, `${label}: when the story settles while open, the tab bar comes back`, why || JSON.stringify(settled));
+          why = await restage("developing") || await barIs(p, false);
+          ok(!why && await chat() === 62, `${label}: and if it goes back to developing, the chat's bar takes over again`, why);
+          why = (await tryClick(p, "#article .back")) || await barIs(p, true);
+          const b = await bar(p);
+          ok(!why && b.current === "home", `${label}: leaving a story with a live chat brings the tab bar back`, why || barText(b));
+          await p.close();
+        }
+
+        // Nothing ends up behind the bar (criterion 7). A desktop browser has no safe area, so that part needs a real phone
+        {
+          const bad = [];
+          for (const [hash, headline] of [["home"], ["notices"], ["article-e2e-api-archived", "An API story that has settled"], ["article-e2e-notice", "A notice about a road"]]) {
+            const p = await open(hash);
+            if (headline) await heading(p, headline); else await p.waitForSelector(`#${hash} [data-article]`, { timeout: 10000 }).catch(() => {});
+            const end = await p.evaluate(() => {
+              window.scrollTo(0, document.documentElement.scrollHeight);
+              return { foot: document.querySelector(".sf-fine").getBoundingClientRect().bottom, bar: document.getElementById("tabBar").getBoundingClientRect().top };
+            });
+            if (!(end.bar > 0 && end.foot <= end.bar)) bad.push(`#${hash}: footer ends at ${end.foot}, bar starts at ${end.bar}`);
+            await p.close();
+          }
+          ok(!bad.length, `${label}: scrolled to the end, the whole footer is above the tab bar`, bad.join("; "));
+
+          const t = await open("transit");
+          await t.waitForSelector("#trSide", { timeout: 10000 }).catch(() => {});
+          const map = await t.evaluate(() => { const at = id => document.getElementById(id)?.getBoundingClientRect().bottom ?? Infinity; return { map: at("trMap"), sheet: at("trSide"), bar: document.getElementById("tabBar").getBoundingClientRect().top }; });
+          ok(map.map <= map.bar + 1 && map.sheet < map.bar, `${label}: the Transit map (with its controls and attribution) and its details sheet end above the tab bar`, JSON.stringify(map));
+          await t.close();
+
+          const n = await open("home");
+          await n.waitForSelector('#meBtn[aria-label="Sign in"]', { timeout: 10000 }).catch(() => {});
+          const why = (await tryClick(n, '#feed .like[data-like="e2e-article"]')) || await n.waitForFunction(() => (document.querySelector("body > .page-note")?.textContent.trim() ?? "") !== "", { timeout: 5000 }).then(() => "", () => "no note showed");
+          const note = await n.evaluate(() => ({ note: document.querySelector("body > .page-note")?.getBoundingClientRect().bottom ?? Infinity, bar: document.getElementById("tabBar").getBoundingClientRect().top }));
+          ok(!why && note.note < note.bar, `${label}: the page note is above the tab bar`, why || JSON.stringify(note));
+          // A dialog covers the bar: what's at the bar's middle is the dialog (its backdrop), not a tab
+          const over = await n.evaluate(() => {
+            const d = document.getElementById("installCard"), r = document.getElementById("tabBar").getBoundingClientRect();
+            d.showModal();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            d.close();
+            return hit === d;
+          });
+          ok(over, `${label}: a dialog covers the tab bar`);
+          await n.close();
+        }
+
+        // Writing a reply on a settled article: the bar is gone while the box has focus and back after, and the box can
+        // always be brought clear of it (criteria 7 and 8). Signed in, in a context of its own; nothing is posted.
+        {
+          const ctx = await browser.createBrowserContext();
+          try {
+            await ctx.setCookie({ name: "th_session", value: "s_e2e_liker", domain: new URL(B).hostname, path: "/" });
+            const p = await ctx.newPage();
+            p.on("pageerror", e => errors.push(`${label} (reply box): ${e.message}`));
+            await p.setViewport({ width, height, isMobile: true, hasTouch: true });
+            await p.goto(`${B}/#home`, { waitUntil: "load" });
+            let why = await p.waitForFunction(() => document.getElementById("tabYou")?.getAttribute("aria-label") === "You, signed in as E2E Liker", { timeout: 10000 }).then(() => "", () => "not signed in");
+            await p.evaluate(() => { location.hash = "#article-e2e-api-archived"; });
+            why = why || await tryClick(p, '#cmList [data-reply="c_e2e_seeded"]') || await p.waitForFunction(() => document.activeElement?.id === "cm-reply", { timeout: 5000 }).then(() => "", () => "the reply box didn't get focus");
+            const coarse = await p.evaluate(() => matchMedia("(pointer: coarse)").matches);
+            why = why || await barIs(p, false);
+            ok(!why && coarse, `${label}: while a reply is being written, the tab bar is out of the way`, why || `touch: ${coarse}`);
+            // With the keyboard closed and the box still focused, the Reply button can sit where the bar comes back. One real
+            // tap there must reach the button, not a bar that returns under the finger. The post itself is stubbed.
+            if (!why) await p.type("#cm-reply", "A reply that must not be lost");
+            const at = why ? null : await p.evaluate(() => {
+              window.__posts = []; window.__clicks = [];
+              const real = window.fetch;
+              window.fetch = (u, o) => o?.method === "POST" && String(u).endsWith("/comments")
+                ? (window.__posts.push(JSON.parse(o.body).text), Promise.resolve(new Response('{"error":"Held back by the check"}', { status: 500, headers: { "content-type": "application/json" } }))) : real(u, o);
+              document.addEventListener("click", e => window.__clicks.push(e.target.closest("button")?.textContent.trim() ?? e.target.tagName), true);
+              const btn = document.querySelector("#cm-reply").closest(".c-compose").querySelector(".btn");
+              const mid = () => { const r = btn.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+              window.scrollBy({ top: mid().y - (innerHeight - 28), behavior: "instant" });
+              return { ...mid(), high: innerHeight, focused: document.activeElement?.id };
+            });
+            if (at) await p.touchscreen.tap(at.x, at.y);
+            why = why || await p.waitForFunction(() => window.__posts.length > 0, { timeout: 3000 }).then(() => "", () => "the tap didn't reach the Reply button");
+            const tap = await p.evaluate(() => ({ posts: window.__posts, clicks: window.__clicks, hash: location.hash, text: document.querySelector("#cm-reply")?.value ?? null }));
+            ok(!why && at.y > at.high - 56 && at.focused === "cm-reply" && tap.posts.length === 1 && tap.hash === "#article-e2e-api-archived" && tap.text === "A reply that must not be lost",
+              `${label}: a tap on Reply where the tab bar comes back reaches the button, and the words stay`, why || JSON.stringify({ at, tap }));
+            await p.evaluate(() => document.activeElement?.blur());
+            const back = await barIs(p, true);
+            const box = await p.evaluate(() => {
+              const i = document.querySelector("#cm-reply")?.closest(".c-compose");
+              i?.scrollIntoView({ block: "end", behavior: "instant" });
+              return { box: i?.getBoundingClientRect().bottom ?? Infinity, bar: document.getElementById("tabBar").getBoundingClientRect().top };
+            });
+            ok(!why && !back && box.box <= box.bar + 1, `${label}: after, the tab bar is back, and the whole reply box scrolls clear of it`, why || back || JSON.stringify(box));
+            await p.close();
+          } catch (e) { ok(false, `${label}: the tab bar and the reply box`, String(e?.message ?? e).split("\n")[0]); } finally { await ctx.close().catch(() => {}); }
+        }
       }
     }
 
