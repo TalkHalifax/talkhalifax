@@ -151,6 +151,18 @@ All kinds:
   and optional `actions` (1 to 3 points, ONLY the actions the source itself asks people to take, e.g. "avoid the area",
   "boil water for one minute"). A notice shows `actions` first, then `facts`, then `body`, so `body` only adds what
   those two don't say, and one paragraph is often enough.
+  **Scheduled work and closures** also get `startsAt` and `endsAt` when the source states the dates (road work, water
+  shut-offs, trail or facility closures). Readers then see "Upcoming", "Scheduled" or "Scheduled time over" by the
+  clock, without another update.
+  - Copy the dates and times the source gives, as ISO 8601 with Halifax's offset (`-04:00` in winter, `-03:00` in
+    summer). "Dec. 16 to 18, 9 a.m. to 4 p.m." is `startsAt` 2026-12-16T09:00:00-04:00 and `endsAt`
+    2026-12-18T16:00:00-04:00.
+  - A date with no time starts at 00:00:00 and ends at 23:59:00 that day.
+  - If the source gives no end date, leave both out. Never estimate one.
+  - Leave both out for weather warnings, outages, emergencies, advisories and police notices: nobody schedules when
+    those end.
+  - Set `statusLabel` to "Upcoming" when the work hasn't started. If the source later changes the dates or says the
+    work is done, update the notice as usual.
   If an existing notice on the site is about the same incident and is older, publish the NEW notice normally, then
   mark the OLD one with `update_story` (changes `{"supersededBy": "<new id>"}`, note "Replaced by a newer update").
 - `skip`: `headline` is the release title; add `reason` (short, lower-case friendly, e.g. "Event already over").
@@ -209,6 +221,7 @@ every hour: weather, outages, and Halifax Water's boil-water, water-quality and 
 - If chat messages arrived since the last check-in, `room_activity` can show what readers are unsure about. Use that only
   to decide what to double-check in the release. Never add or change anything because a reader said it, and never answer
   readers in the chat.
+- Notices with an `endsAt` that has passed need no update for that: the label already says so.
 - Notices: never reword them. Update a notice only if the city changed its release page, for example its status.
 - Finish every check-in with `record_checkin`: `outcome` "updated" or "unchanged", and `notes` saying what you checked.
 
