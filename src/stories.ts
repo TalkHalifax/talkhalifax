@@ -268,6 +268,9 @@ export async function deleteComment(env: Env, commentId: string, user: User) {
   const c = await env.DB.prepare("SELECT user_id FROM comments WHERE id = ? AND deleted = 0").bind(commentId).first<{ user_id: string }>();
   if (!c) return json({ error: "Not found" }, { status: 404 });
   if (c.user_id !== user.id && user.role !== "moderator") return json({ error: "You can only delete your own comments." }, { status: 403 });
-  await env.DB.prepare("UPDATE comments SET deleted = 1 WHERE id = ?").bind(commentId).run();
+  // Your own words are erased, not just hidden; a moderator's removal of someone else's keeps them
+  await env.DB.prepare(c.user_id === user.id
+    ? "UPDATE comments SET deleted = 1, text = '' WHERE id = ?"
+    : "UPDATE comments SET deleted = 1 WHERE id = ?").bind(commentId).run();
   return json({ ok: true });
 }
