@@ -3,7 +3,7 @@ import worker from "../../src/index";
 import { mcp } from "../../src/mcp";
 import { contentArgs, contentData } from "../../src/routes/admin-api";
 import { labelNow } from "../../src/routes/story-rows";
-import { NewsroomError, reviewUpdate, saveStory } from "../../src/stories";
+import { NewsroomError, isUrgent, reviewUpdate, saveStory } from "../../src/stories";
 import { halifaxTime, sendDraft, sendUpdate } from "../../src/telegram";
 import { env, makeStory, storyInput, storyRow, withTelegram } from "./helpers";
 
@@ -132,14 +132,68 @@ describe("a change to the times on a published notice", () => {
     await expect(saveStory(withTelegram(), "n", { endsAt: "2026-12-19T21:00:00Z" }, { mode: "update" })).rejects.toThrow(/before startsAt/);
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM pending_updates").first<{ n: number }>())!.n).toBe(0);
   });
-  it("waits even on a live-conditions notice, where numbers alone publish at once", async () => {
-    const id = "ns-power-outages-2026-12-20";
-    await makeStory(id, notice({ headline: "9,884 customers without power", startsAt: START, endsAt: END }));
-    expect((await saveStory(withTelegram(), id, { headline: "42 customers without power" }, { mode: "update" })).autoApplied).toBeTruthy();
-    for (const change of [{ endsAt: "2026-12-21T21:00:00Z" }, { startsAt: "2026-12-20T14:00:00Z", headline: "41 customers without power" }]) {
-      const r = await saveStory(withTelegram(), id, change, { mode: "update" });
-      expect(r.pending, JSON.stringify(change)).toBeTruthy();
-      await reviewUpdate(withTelegram(), Number(String(r.pending).slice(1)), "discard");
+  it("never goes out with a numbers-only update to a live-conditions notice", async () => {
+    const id = "ns-power-outages-2026-12-20", headline = "42 customers without power";
+    // Times can't be saved on this id, so they're seeded: clearing them is the only time change that gets past the check
+    await makeStory(id, { kind: "notice", headline: "9,884 customers without power" }, { starts_at: START, ends_at: END });
+    const r = await saveStory(withTelegram(), id, { headline, startsAt: null, endsAt: null }, { mode: "update" });
+    expect(r.autoApplied).toBeUndefined();
+    expect(r.pending).toBeTruthy();
+    expect(await times(id)).toEqual([START, END]);
+    expect(await reviewUpdate(withTelegram(), Number(String(r.pending).slice(1)), "approve")).toBe(true);
+    expect(await storyRow(id)).toMatchObject({ headline, starts_at: null, ends_at: null });
+    await expect(saveStory(withTelegram(), id, { headline: "41 customers without power", endsAt: END }, { mode: "update" })).rejects.toThrow(/urgent notice/);
+    expect(await storyRow(id)).toMatchObject({ headline, ends_at: null });
+  });
+});
+
+describe("an urgent notice can't have times, so it never reads as over by itself", () => {
+  const URGENT = ["Boil water advisory for Bedford", "BOIL-WATER notice", "Boil order for one street", "Water Quality advisory", "One Street - Emergency Water Service Shut Down",
+    "Police look for missing man", "Evacuation of two streets", "Residents evacuated", "Shelter in place in Dartmouth", "Fire on Barrington Street", "Hazmat crews on scene"];
+  it("knows one by its id, headline or section", () => {
+    for (const id of ["weather-wind-warning-2026-12-20", "ns-power-outages-2026-12-20"]) expect(isUrgent(id, "A headline", "Province"), id).toBe(true);
+    for (const h of URGENT) expect(isUrgent("n", h, "City Hall"), h).toBe(true);
+    for (const s of ["Fire and emergency", "Emergency management"]) expect(isUrgent("n", "A headline", s), s).toBe(true);
+  });
+  it("leaves scheduled work alone", () => {
+    for (const h of ["Lane closure on Robie Street", "Water main work on Quinpool Road", "Boiler replacement closes the pool", "Overnight ferry changes", "Campfire Lane closed for paving"])
+      expect(isUrgent("road-work", h, "Road closures"), h).toBe(false);
+    // On the site, Halifax Water's section outranks "fire" in the headline
+    expect(isUrgent("hw-hydrants", "Fire hydrant flushing in Bedford", "Halifax Water")).toBe(false);
+    expect(isUrgent("hw-boil", "Boil water advisory", "Halifax Water")).toBe(true);
+  });
+  it("is refused when created with times, and saved without them or with null", async () => {
+    const cases: [string, Record<string, unknown>][] = [["weather-wind-warning-2026-12-20", {}], ["ns-power-outages-2026-12-20", {}],
+      ...URGENT.map((headline, i): [string, Record<string, unknown>] => [`urgent-${i}`, { headline }]), ["fire", { section: "Fire and emergency" }]];
+    for (const [id, over] of cases) {
+      const err = await saveStory(env, id, storyInput(notice({ ...over, endsAt: END })), { mode: "create" }).then(() => null, e => e);
+      expect(err, id).toBeInstanceOf(NewsroomError);
+      expect(err.message, id).toMatch(/urgent notice.*Set both to null/);
+      expect(await storyRow(id), id).toBeNull();
+      await makeStory(id, notice({ ...over, startsAt: null, endsAt: null }));
+      await update(id, { dek: "Another dek", endsAt: null });
+      await expect(update(id, { startsAt: START, endsAt: END }), id).rejects.toThrow(/urgent notice/);
+      expect(await times(id), id).toEqual([null, null]);
+    }
+  });
+  it("is refused when a notice with times becomes urgent, until they're cleared", async () => {
+    await makeStory("n", notice({ startsAt: START, endsAt: END }));
+    for (const change of [{ headline: "Boil water advisory" }, { section: "Fire and emergency" }, { headline: "Boil water advisory", startsAt: null }])
+      await expect(update("n", change), JSON.stringify(change)).rejects.toThrow(/urgent notice.*Set both to null/);
+    expect(await storyRow("n")).toMatchObject({ headline: "A headline", section: "City Hall", starts_at: START, ends_at: END });
+    await update("n", { headline: "Boil water advisory", startsAt: null, endsAt: null });
+    expect(await storyRow("n")).toMatchObject({ headline: "Boil water advisory", starts_at: null, ends_at: null });
+  });
+  it("is refused before it's held for the editor", async () => {
+    await makeStory("n", notice({ startsAt: START, endsAt: END }));
+    await expect(saveStory(withTelegram(), "n", { headline: "Boil water advisory" }, { mode: "update" })).rejects.toThrow(/urgent notice/);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM pending_updates").first<{ n: number }>())!.n).toBe(0);
+  });
+  it("still publishes numbers-only updates at once when it has no times", async () => {
+    for (const [id, headline, next] of [["ns-power-outages-2026-12-20", "9,884 customers without power", "42 customers without power"], ["weather-wind-2026-12-20", "Winds to 90 km/h", "Winds to 100 km/h"]]) {
+      await makeStory(id, { kind: "notice", headline });
+      expect((await saveStory(withTelegram(), id, { headline: next }, { mode: "update" })).autoApplied, id).toBeTruthy();
+      expect((await storyRow(id))!.headline).toBe(next);
     }
   });
 });
