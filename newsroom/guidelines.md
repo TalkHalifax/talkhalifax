@@ -158,10 +158,12 @@ All kinds:
     summer). "Dec. 16 to 18, 9 a.m. to 4 p.m." is `startsAt` 2026-12-16T09:00:00-04:00 and `endsAt`
     2026-12-18T16:00:00-04:00.
   - A date with no time starts at 00:00:00 and ends at 23:59:00 that day.
-  - If the source gives no end date, leave both out. Never estimate one.
+  - If the source gives only an end ("closed until Dec. 20"), set `endsAt` alone. If it gives no end date, leave both
+    out. Never estimate either one.
   - Leave both out for weather warnings, outages, emergencies, advisories and police notices: nobody schedules when
-    those end.
-  - Set `statusLabel` to "Upcoming" when the work hasn't started. If the source later changes the dates or says the
+    those end, and a warning must never read as over while it's in effect. The tools refuse times on the urgent ones.
+  - Set `statusLabel` to "Upcoming" only when the work hasn't started and you've set both times, since nothing else
+    moves that label on. If the source later changes the dates or says the
     work is done, update the notice as usual.
   If an existing notice on the site is about the same incident and is older, publish the NEW notice normally, then
   mark the OLD one with `update_story` (changes `{"supersededBy": "<new id>"}`, note "Replaced by a newer update").
