@@ -202,22 +202,22 @@ npx wrangler d1 delete th-restore-test
      - **Check:** `SELECT COUNT(*) FROM users WHERE provider <> 'deleted' AND id IN (...)` returns 0, and
        `SELECT COUNT(*) FROM sessions WHERE user_id IN (...)` returns 0.
    - **Erased messages and comments, before the next step:** the restore brings back words their writers erased. For
-     every id in `erased-messages.json`, whatever its `deleted` value is now, in batches of up to 500 ids per command:
+     every id in `erased-messages.json`, whatever its `deleted` value is now, in batches of up to 200 ids per command:
      `npx wrangler d1 execute talkhalifax --remote --command "UPDATE message_index SET deleted = 1, text = '' WHERE id IN ('<id>', '<id>', ...)"`
      and the same with `comments` and the ids from `erased-comments.json`.
      - **Changes:** erases the words of those rows for good and marks them deleted, the same as their writer deleting
        them on the site.
      - **Check:** `SELECT COUNT(*) FROM message_index WHERE (deleted = 0 OR text <> '') AND id IN (...)` on each batch
        returns 0, and the same for `comments`.
-   - **Other deleted messages and comments:** a row deleted after the target is back and showing again until it's deleted again.
-     To keep the batches short, first list what is live again after the restore (read-only):
+   - **Other deleted messages and comments:** a row deleted after the target is back and showing again until it's
+     deleted again. To keep the batches short, first list what is live again after the restore (read-only):
      `SELECT id FROM message_index WHERE deleted = 0` and the same for `comments`; only ids in both that list and the
-     recorded file need marking. Mark them deleted, in batches of up to 500 ids per command:
+     recorded file need marking. Mark them deleted, in batches of up to 200 ids per command:
      `npx wrangler d1 execute talkhalifax --remote --command "UPDATE message_index SET deleted = 1 WHERE deleted = 0 AND id IN ('<id>', '<id>', ...)"`
      and the same with `comments` and the ids from `deleted-comments.json`.
-     - **Changes:** marks those rows deleted and keeps their words, the same as a moderator removing them on the site. Rows
-       already deleted, and ids
-       written after the target (gone with the restore), are left as they are.
+     - **Changes:** marks those rows deleted and keeps their words, the same as a moderator removing them on the site.
+       Rows already deleted, and ids written after the target (gone with the restore), are left
+       as they are.
      - **Check:** `SELECT COUNT(*) FROM message_index WHERE deleted = 0 AND id IN (...)` on each batch returns 0, and
        the same for `comments`.
    - Live chat rooms aren't touched by a restore, so a message deleted from a live chat stays gone there; this step
