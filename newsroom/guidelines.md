@@ -160,7 +160,7 @@ All kinds:
   - A date with no time starts at 00:00:00 and ends at 23:59:00 that day.
   - If the source gives only an end ("closed until Dec. 20"), set `endsAt` alone. If it gives no end date, leave both
     out. Never estimate either one.
-  - Leave both out for weather warnings, outages, emergencies, advisories and police notices: nobody schedules when
+  - Leave both out for weather warnings, outages, fires, emergencies, advisories and police notices: nobody schedules when
     those end, and a warning must never read as over while it's in effect. The tools refuse times on the urgent ones.
   - Set `statusLabel` to "Upcoming" only when the work hasn't started and you've set both times, since nothing else
     moves that label on. If the source later changes the dates or says the
