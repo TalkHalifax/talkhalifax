@@ -122,6 +122,10 @@ async function renderArticle(keepLink = false) {
   const id = S.article;
   if (!keepLink) shareByHand = null;
   v.classList.remove("wide");
+  // Empty the page first, so a chat from before is gone for applyChatState (and the phone tab bar is back) whatever this
+  // story turns out to be; a developing one puts its chat in below and calls it again
+  v.innerHTML = "";
+  applyChatState();
   let a = S.full[id];
   if (!a) {
     v.innerHTML = `${back()}<div class="msg" style="margin-top:20px">Loading…</div>`;

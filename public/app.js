@@ -147,8 +147,9 @@ function setChatHidden(h) {
 }
 function applyChatState() {
   const chat = $("#chat"), reopen = $("#chatReopen"), toggle = $("#chatToggle");
-  const small = narrow();
-  document.body.classList.toggle("chat-open", S.current === "article" && !!chat && !small && !chatHidden);
+  const small = narrow(), live = S.current === "article" && !!chat;
+  document.body.classList.toggle("live-chat", live); // on phones the chat's bar takes the tab bar's place (styles.css)
+  document.body.classList.toggle("chat-open", live && !small && !chatHidden);
   if (!chat) return;
   chat.classList.toggle("hidden", !small && chatHidden);
   chat.classList.toggle("open", small && chatOpen);
@@ -184,11 +185,26 @@ function renderMeButton() {
     b.innerHTML = PERSON_SVG; b.setAttribute("aria-label", "Sign in");
   }
 }
+$("#meBtn").addEventListener("click", () => goTo("profile"));
 
-// ---------- Drawer (phones): the profile button opens the sections ----------
-const phone = () => window.matchMedia("(max-width: 760px)").matches;
-const drawer = $("#navDrawer");
-// ---------- Weather: Environment Canada's current conditions, in the header and the phone menu ----------
+// ---------- Tab bar (phones): index.html has the tabs; only what changes is set here, so a focused tab is never rebuilt ----------
+/** The You tab: the reader's photo or initial once signed in, otherwise the person icon. */
+function renderYouTab() {
+  const me = $("#tabMe"), tab = $("#tabYou");
+  me.innerHTML = S.me ? avatar({ id: S.me.id, name: S.me.name, avatar: S.me.avatarUrl }) : "";
+  me.hidden = !S.me;
+  if (S.me) tab.setAttribute("aria-label", `You, signed in${S.me.name ? ` as ${S.me.name}` : ""}`); else tab.removeAttribute("aria-label");
+}
+/** The mark on the Notices tab while there are urgent notices; the number is in its label. */
+function renderUrgentMark() {
+  const urgent = allNotices().filter(n => !n.old && n.sev === "urgent").length;
+  $("#tabUrgent").hidden = !urgent;
+  const tab = $("#tabNotices"), label = urgent ? `Notices, ${urgent} urgent` : null;
+  if (tab.getAttribute("aria-label") === label) return;
+  if (label) tab.setAttribute("aria-label", label); else tab.removeAttribute("aria-label");
+}
+
+// ---------- Weather: Environment Canada's current conditions, in the header ----------
 const WX_MAX_AGE = 3 * 36e5; // an old reading is worse than none
 const svg = (paths, fill) => `<svg width="24" height="24" viewBox="0 0 24 24" fill="${fill ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const SUN_RAYS = '<path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>';
@@ -203,73 +219,23 @@ const WX_ICONS = {
   storm: svg('<path d="M7 14h10a3.8 3.8 0 0 0 .6-7.55A5.8 5.8 0 0 0 6.2 7.5 3.3 3.3 0 0 0 7 14z"/><path d="M12.5 13.5L10 18h3.5L11.5 22"/>'),
   fog: svg('<path d="M4 9h16M6.5 13h13M4 17h13"/>'),
 };
-/** The weather as link contents, or "" when there's no reading or it's too old to trust. */
-function weatherLink() {
-  const w = S.weather;
-  if (!w || Date.now() - Date.parse(w.observedAt) > WX_MAX_AGE) return "";
+/** The header's weather link, hidden when there's no reading or it's too old to trust. */
+function renderHeaderWeather() {
+  const a = $("#hdrWx"), w = S.weather;
+  a.hidden = !w || Date.now() - Date.parse(w.observedAt) > WX_MAX_AGE;
+  if (a.hidden) return;
   const icon = w.night && w.icon === "clear" ? WX_ICONS.moon : WX_ICONS[w.icon] || WX_ICONS.cloud;
   const about = `${w.condition ? w.condition + ", " : ""}${w.tempC}°C, feels like ${w.feelsLikeC}°C. Environment Canada, ${hm(w.observedAt)}`;
-  return `<a class="wx" href="${esc(w.url)}" target="_blank" rel="noopener" title="${esc(about)}" aria-label="${esc(about)}">${icon}<span><span class="wx-lbl">Feels like </span>${w.feelsLikeC}°C</span></a>`;
-}
-function renderHeaderWeather() {
-  const a = $("#hdrWx"), html = weatherLink();
-  if (!html) { a.hidden = true; return; }
-  const t = document.createElement("template");
-  t.innerHTML = html;
-  const link = t.content.firstElementChild;
-  for (const n of ["href", "title", "aria-label"]) a.setAttribute(n, link.getAttribute(n));
-  a.innerHTML = link.innerHTML;
-  a.hidden = false;
+  a.setAttribute("href", w.url);
+  a.title = about;
+  a.setAttribute("aria-label", about);
+  a.innerHTML = `${icon}<span><span class="wx-lbl">Feels like </span>${esc(w.feelsLikeC)}°C</span>`;
 }
 async function loadWeather() {
   try { S.weather = (await getJSON("/api/weather")).weather; } catch (e) {}
   renderHeaderWeather();
   if (S.current === "home") renderBanners();
 }
-
-function renderDrawer() {
-  const live = (S.stories || []).filter(x => x.kind === "article" && x.stage === "developing").length;
-  const urgent = allNotices().filter(n => !n.old && n.sev === "urgent").length;
-  const here = v => S.current === v ? ' aria-current="page"' : "";
-  const who = S.me
-    ? `${avatar({ id: S.me.id, name: S.me.name, avatar: S.me.avatarUrl })}<span><b>${esc(S.me.name || "You")}</b><small>${S.me.role === "moderator" ? "Moderator · " : ""}Your profile</small></span>`
-    : `<span class="av anon">${PERSON_SVG}</span><span><b>Sign in</b><small>Or create an account to chat</small></span>`;
-  drawer.innerHTML = `<div class="dr-in">
-    <div class="dr-head">
-      <button type="button" class="dr-who" data-go="profile"${here("profile")}>${who}</button>
-      <button type="button" class="dr-x" id="drClose" aria-label="Close menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-    </div>
-    <nav class="dr-nav" aria-label="Sections">
-      <button type="button" class="dr-link" data-go="home"${here("home")}>Home${live ? `<span class="n">${live} LIVE</span>` : ""}</button>
-      <button type="button" class="dr-link" data-go="articles"${here("articles")}>Articles</button>
-      <button type="button" class="dr-link" data-go="notices"${here("notices")}>Notices${urgent ? `<span class="n">${urgent} URGENT</span>` : ""}</button>
-      <button type="button" class="dr-link" data-go="events"${here("events")}>Events</button>
-      <button type="button" class="dr-link" data-go="transit"${here("transit")}>Transit</button>
-    </nav>
-    ${weatherLink() ? `<div class="dr-wx">${weatherLink()}</div>` : ""}
-    <p class="dr-foot">Written by AI from official releases. <button type="button" class="by-link" data-go="privacy">Privacy</button></p>
-  </div>`;
-  $("#drClose").onclick = closeDrawer;
-}
-function openDrawer() {
-  renderDrawer();
-  drawer.classList.remove("closing");
-  drawer.showModal();
-  // showModal focuses the first button, which iOS outlines; start focus on the panel itself instead
-  drawer.focus();
-  $("#meBtn").setAttribute("aria-expanded", "true");
-}
-function closeDrawer() {
-  if (!drawer.open) return;
-  $("#meBtn").setAttribute("aria-expanded", "false");
-  if (reducedMotion()) return drawer.close();
-  drawer.classList.add("closing");
-  setTimeout(() => { drawer.classList.remove("closing"); drawer.close(); }, 200);
-}
-drawer.addEventListener("cancel", e => { e.preventDefault(); closeDrawer(); }); // Escape slides it out too
-drawer.addEventListener("click", e => { if (e.target === drawer) closeDrawer(); }); // tap on the dimmed page
-window.matchMedia("(max-width: 760px)").addEventListener("change", e => { if (!e.matches) closeDrawer(); });
-$("#meBtn").addEventListener("click", () => phone() ? openDrawer() : goTo("profile"));
 
 // ---------- Navigation: Home, Articles, a profile, or one article room ----------
 const VIEWS = ["home", "articles", "notices", "events", "transit", "profile", "privacy"];
@@ -294,7 +260,7 @@ function show(v) {
   document.body.classList.toggle("wide-view", v === "article");
   document.body.classList.toggle("transit-view", v === "transit");
   if (v === "profile") $("#meBtn").setAttribute("aria-current", "page"); else $("#meBtn").removeAttribute("aria-current");
-  document.querySelectorAll(".hnav [data-go]").forEach(b => { if (b.dataset.go === v) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  document.querySelectorAll(".hnav [data-go], .tabbar [data-go]").forEach(b => { if (b.dataset.go === v) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   try { history.replaceState(null, "", "#" + hashOf(v)); } catch (e) {}
   if (v === "article") renderArticle(); else if (v === "user") renderUser(); else if (v === "reset") renderReset(); else if (v === "privacy") {} else if (v === "transit") openTransit(); else if (v === "events") openEvents(); else if (v === "profile") renderProfile(); else if (v === "articles") renderArticles(); else if (v === "notices") renderNotices(); else renderHome();
   applyChatState();
@@ -328,7 +294,7 @@ function openAlerts() {
   lazy("/alerts.js").then(async () => { if (S.current === "profile" && el.isConnected) { await window.THAlerts.open(el); scrollToAlerts(); } })
     .catch(() => { el.innerHTML = `<div class="msg">Alerts couldn't load. Check your connection and try again.</div>`; });
 }
-const goTo = v => { closeDrawer(); show(v); window.scrollTo({ top: 0 }); };
+const goTo = v => { show(v); window.scrollTo({ top: 0 }); };
 const hashOf = v => v === "article" ? "article-" + S.article : v === "user" ? "user-" + S.user : v === "reset" ? "reset-" + S.resetToken : v === "transit" && S.transitRoute ? "transit-" + encodeURIComponent(S.transitRoute) : v;
 document.addEventListener("click", e => {
   // A heart first, so liking never opens the story
@@ -427,15 +393,17 @@ setHdr(); if (window.ResizeObserver) new ResizeObserver(setHdr).observe(hdr);
 async function loadStories() {
   try { S.stories = (await getJSON("/api/stories")).stories; S.offline = false; }
   catch (e) { S.offline = !S.stories; }
+  renderUrgentMark();
   if (S.current === "home") renderHome(); else if (S.current === "articles") renderArticles(); else if (S.current === "notices") renderNotices();
 }
 async function loadAlerts() {
   try { S.alerts = (await getJSON("/api/alerts")).alerts || { items: [] }; } catch (e) {}
+  renderUrgentMark();
   if (S.current === "home") renderBanners(); else if (S.current === "notices") renderNotices();
 }
 async function loadMe() {
   try { const d = await getJSON("/api/me"); S.me = d.user; S.providers = d.providers; S.meKnown = true; } catch (e) {}
-  renderMeButton();
+  renderMeButton(); renderYouTab();
   if (S.current === "profile") renderProfile();
   if (S.current === "article") renderComposer();
 }

@@ -3,6 +3,7 @@
   color-scheme: light;
   --chatw: 400px;         /* docked chat width */
   --page-max: 1200px;     /* Home content max width, centred */
+  --tabbar-h: 56px;       /* phone tab bar, without the safe area below it; everything that clears the bar uses this */
   /* Design system colour tokens: Light */
   --surface-page: #f5f6f7;
   --surface-solid: #ffffff;
@@ -131,9 +132,9 @@ header .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-cont
 /* Rail rows mirror the ≤560px feed template above at every width: type and stamp, headline below */
 .rail-body .feed-row { grid-template-columns: auto 1fr; grid-template-areas: "type stamp" "title title"; }
 .rail-body .feed-row .stamp { justify-self: end; }
-/* All notices: a 44px target; .more's all: unset wipes the global focus ring, so it brings its own */
-.rail-body .more { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; margin-top: 4px; }
-.rail-body .more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
+/* All notices and All articles: 44px targets; .more's all: unset wipes the global focus ring, so they bring their own */
+.home-grid .more { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; margin-top: 4px; }
+.home-grid .more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
 .stamp { font-family: var(--f-mono); font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--ink-muted); white-space: nowrap; }
 /* Latest cards (#feed): one fixed height, so a 1- or 2-line headline gives the same card and the same tap target.
    12 + 44 (two 22px headline lines) + 12 + the 1px line = 69px; the right column is the stamp (20), 4, the counts (20).
@@ -496,14 +497,15 @@ img { max-width: 100%; }
 .dev input { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--ink-faint); background: var(--field); border-radius: var(--radius-s); padding: 10px 12px; font: inherit; }
 .signout { margin-top: 22px; }
 /* Developing vs Articles */
-/* Header sections (desktop); phones get them in the drawer behind the profile button */
+/* Header sections (desktop); phones get the tab bar below */
 .hnav { display: flex; gap: 22px; margin-left: auto; }
 .hnav button { all: unset; box-sizing: border-box; cursor: pointer; min-height: 44px; display: inline-flex; align-items: center; font-size: 14.5px; font-weight: 600; color: var(--ink-muted); border-bottom: 1.5px solid transparent; }
 .hnav button:hover { color: var(--ink); }
 .hnav button[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); }
 .hnav button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-@media (max-width: 760px) { .hnav { display: none; } }
-/* Weather: a quiet line beside the sections on desktop, at the bottom of the menu on phones */
+/* The name keeps the header its full height on phones, with or without the weather beside it */
+@media (max-width: 760px) { .hnav, .me-btn { display: none; } header .name { display: inline-flex; align-items: center; min-height: 44px; } }
+/* Weather: a quiet line beside the sections on desktop, at the right of the header on phones */
 .wx { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; color: var(--ink-muted); text-decoration: none; white-space: nowrap; }
 .wx[hidden] { display: none; }
 .wx:hover { color: var(--ink); }
@@ -512,37 +514,36 @@ img { max-width: 100%; }
 header .wx { margin-left: auto; }
 header .wx:not([hidden]) + .hnav { margin-left: 0; }
 @media (max-width: 960px) { header .wx .wx-lbl { display: none; } }
-@media (max-width: 760px) { header .wx { display: none; } }
-.dr-wx { display: flex; margin-top: auto; padding-top: 24px; }
-.dr-wx + .dr-foot { margin-top: 0; padding-top: 6px; }
-.drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(320px, 86vw); max-width: none; height: 100%; max-height: none; padding: 0; border: 0; border-left: 1px solid var(--edge-glass); background: var(--surface-solid); color: var(--ink); box-shadow: -12px 0 40px rgba(0, 0, 0, .14); }
-.drawer::backdrop { background: rgba(18, 20, 23, .34); }
-.dr-in { box-sizing: border-box; min-height: 100%; display: flex; flex-direction: column; padding: calc(env(safe-area-inset-top, 0px) + 10px) calc(env(safe-area-inset-right, 0px) + 16px) calc(env(safe-area-inset-bottom, 0px) + 18px) 18px; }
-.dr-head { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-.dr-who { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 52px; }
-.dr-who .av { width: 44px; height: 44px; font-size: 18px; }
-.dr-who .av.anon { background: var(--surface-sunken); color: var(--ink-muted); }
-.dr-who b { display: block; font-weight: 650; font-size: 16px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dr-who small { display: block; font-size: 13px; color: var(--ink-muted); }
-.dr-x { all: unset; box-sizing: border-box; cursor: pointer; width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: var(--radius-s); color: var(--ink-muted); }
-.dr-x:hover, .dr-link:hover { background: var(--surface-sunken); color: var(--ink); }
-.dr-nav { display: flex; flex-direction: column; gap: 2px; padding-top: 10px; }
-.dr-link { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 0 12px; margin: 0 -12px; border-radius: var(--radius-m); font-weight: 600; font-size: 17px; }
-.dr-link[aria-current="page"] { background: var(--surface-sunken); }
-.dr-link .n { font-size: 12.5px; font-weight: 700; letter-spacing: .06em; color: var(--signal-warn); }
-.dr-x:focus-visible, .dr-link:focus-visible, .dr-who:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.drawer:focus, .dr-x:focus:not(:focus-visible), .dr-link:focus:not(:focus-visible), .dr-who:focus:not(:focus-visible) { outline: none; }
-.dr-foot { margin-top: auto; padding-top: 24px; font-size: 12.5px; color: var(--ink-muted); }
-@media (prefers-reduced-motion: no-preference) {
-  .drawer[open] { animation: dr-in .28s cubic-bezier(.2, .7, .2, 1); }
-  .drawer[open]::backdrop { animation: dr-fade .28s ease; }
-  .drawer.closing { animation: dr-out .2s ease forwards; }
-  .drawer.closing::backdrop { animation: dr-fade-out .2s ease forwards; }
+/* Tab bar (phones): five equal tabs on one solid surface, so names and icons keep their contrast over anything scrolling
+   beneath. The current tab has a filled icon and a heavier name. Nothing in it moves. */
+.tabbar { display: none; }
+@media (max-width: 760px) {
+  .tabbar { position: fixed; z-index: 8; left: 0; right: 0; bottom: 0; box-sizing: border-box; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+    height: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    border-top: 1px solid var(--line); background: var(--surface-solid); }
+  .tabbar button { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    font-size: 12px; font-weight: 500; line-height: 16px; white-space: nowrap; color: var(--ink-muted); -webkit-tap-highlight-color: transparent; }
+  .tabbar button[aria-current="page"] { color: var(--ink); font-weight: 700; }
+  .tabbar button:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; border-radius: var(--radius-s); }
+  .tab-i { position: relative; width: 24px; height: 24px; }
+  .tab-i svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tabbar [aria-current="page"] .f { fill: currentColor; }
+  .tabbar [aria-current="page"] .k { stroke: var(--surface-solid); }
+  .tab-dot { position: absolute; top: -1px; right: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--signal-warn); box-shadow: 0 0 0 2px var(--surface-solid); }
+  .tab-me:not([hidden]) + svg { display: none; }
+  .tab-me .av { width: 24px; height: 24px; }
+  .tabbar [aria-current="page"] .av { width: 20px; height: 20px; margin: 2px; box-shadow: 0 0 0 1.5px var(--surface-solid), 0 0 0 3px var(--ink); }
+  /* A live chat's own bar takes the bottom of the screen */
+  body.live-chat .tabbar { display: none; }
+  /* Clear of the bar: the end of the footer, the page note, and anything focused or scrolled to. The Transit map stops
+     at the bar (public/transit.js). */
+  html { scroll-padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); }
+  body:not(.live-chat) .site-foot .wrap { padding-bottom: calc(28px + var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); }
+  body:not(.live-chat) .page-note:not(.top) { bottom: calc(16px + var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); }
 }
-@keyframes dr-in { from { transform: translateX(100%); } }
-@keyframes dr-out { to { transform: translateX(100%); } }
-@keyframes dr-fade { from { opacity: 0; } }
-@keyframes dr-fade-out { to { opacity: 0; } }
+/* While someone types on a touch phone the bar is gone, so it can't cover the field or ride up on the keyboard. It follows
+   focus itself, so it comes back even when the focused field is removed from the page. */
+@media (max-width: 760px) and (pointer: coarse) { body:has(:read-write:focus) .tabbar { display: none; } }
 #pins, #feed { position: relative; }
 .card.ghost { position: absolute; margin: 0; pointer-events: none; z-index: 1; }
 /* LIVE sits in a 12px label head, and only when its section holds a developing card */
@@ -615,8 +616,8 @@ header .wx:not([hidden]) + .hnav { margin-left: 0; }
 .report .k { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .report .rq { font-size: 16px; line-height: 1.5; margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .report .rw { font-size: 13.5px; color: var(--muted); margin: 0; }
-.report .by-link, .dr-foot .by-link { all: unset; cursor: pointer; color: var(--ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
-.report .by-link:focus-visible, .dr-foot .by-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.report .by-link { all: unset; cursor: pointer; color: var(--ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.report .by-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 .mod-tools { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 .mod-tools .btn { padding: 9px 16px; font-size: 14px; }
 .danger-btn { color: var(--warn); border-color: var(--warn) !important; }
@@ -643,8 +644,8 @@ header .wx:not([hidden]) + .hnav { margin-left: 0; }
 .nfilters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface-page); }
 .nfilters button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .nfilters .c { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; opacity: .75; }
-/* "Right now" (#homeRail) only at 1024px and up. Below that its contents live elsewhere: weather in the header and
-   menu, watches and notices on the Notices page, urgent items in the alert bar. */
+/* "Right now" (#homeRail) only at 1024px and up. Below that its contents live elsewhere: weather in the header,
+   watches and notices on the Notices page, urgent items in the alert bar. */
 @media (max-width: 1023.98px) { #homeRail { display: none; } }
 /* Developing below 760px: a sideways swipe row, each card about 85% wide so the next one peeks in.
    Only #pins scrolls; the 6px padding keeps card shadows and focus rings from being clipped. */
