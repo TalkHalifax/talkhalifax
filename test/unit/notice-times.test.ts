@@ -4,6 +4,7 @@ import { mcp } from "../../src/mcp";
 import { contentArgs, contentData } from "../../src/routes/admin-api";
 import { labelNow } from "../../src/routes/story-rows";
 import { NewsroomError, reviewUpdate, saveStory } from "../../src/stories";
+import { halifaxTime, sendDraft, sendUpdate } from "../../src/telegram";
 import { env, makeStory, storyInput, storyRow, withTelegram } from "./helpers";
 
 const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
@@ -15,6 +16,12 @@ const times = async (id: string) => { const s = await storyRow(id); return [s!.s
 const setClock = (t: number) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(t); };
 type Out = Record<string, unknown>;
 const read = async (path: string) => (await worker.fetch(new Request(`https://site.test${path}`), env, ctx)).json<{ story: Out; stories: Out[] }>();
+/** The bindings with Telegram on, and the text of each message sent to the editor. */
+function telegramTexts() {
+  const tg = withTelegram(), texts: string[] = [], reply = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => { texts.push(JSON.parse(String(init?.body)).text); return reply(url, init); });
+  return { tg, texts };
+}
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -111,14 +118,12 @@ describe("saving a notice's times", () => {
 describe("a change to the times on a published notice", () => {
   it("waits for the editor, named in plain words, and applies once approved", async () => {
     await makeStory("n", notice({ startsAt: START, endsAt: END }));
-    const tg = withTelegram(), sent: string[] = [], reply = globalThis.fetch;
-    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => { sent.push(String(init?.body)); return reply(url, init); });
-    const r = await saveStory(tg, "n", { startsAt: null, endsAt: "2026-12-21T17:00:00-04:00" }, { mode: "update" });
+    const { tg, texts } = telegramTexts();
+    // 5 p.m. in Halifax, sent with Toronto's offset
+    const r = await saveStory(tg, "n", { startsAt: null, endsAt: "2026-12-21T16:00:00-05:00" }, { mode: "update" });
     expect(r.pending).toBeTruthy();
     expect(await times("n")).toEqual([START, END]);
-    const text = JSON.parse(sent[0]).text as string;
-    expect(text).toContain("<b>Scheduled start:</b> removed");
-    expect(text).toContain("<b>Scheduled end:</b> 2026-12-21T17:00:00-04:00");
+    expect(texts[0]).toContain("<b>Scheduled start:</b> removed\n<b>Scheduled end:</b> Mon, Dec. 21, 2026, 5:00 p.m.\n");
     expect(await reviewUpdate(tg, Number(String(r.pending).slice(1)), "approve")).toBe(true);
     expect(await times("n")).toEqual([null, "2026-12-21T21:00:00Z"]);
   });
@@ -136,6 +141,57 @@ describe("a change to the times on a published notice", () => {
       expect(r.pending, JSON.stringify(change)).toBeTruthy();
       await reviewUpdate(withTelegram(), Number(String(r.pending).slice(1)), "discard");
     }
+  });
+});
+
+describe("the schedule in the editor's Telegram messages", () => {
+  const draft = async (over: Record<string, unknown>, id = "d") => {
+    const { tg, texts } = telegramTexts();
+    await saveStory(tg, id, storyInput(over), { mode: "create", review: true });
+    return texts[0];
+  };
+  it("is in Halifax time, standard and daylight, whatever offset it came with", () => {
+    for (const same of ["2026-12-16T13:00:00Z", "2026-12-16T09:00:00-04:00", "2026-12-16T22:00:00+09:00"]) expect(halifaxTime(same)).toBe("Wed, Dec. 16, 2026, 9:00 a.m.");
+    expect(halifaxTime("2026-07-15T12:00:00Z")).toBe("Wed, July 15, 2026, 9:00 a.m.");
+    // The hour before and after the clocks go back on Nov. 1, 2026
+    expect(halifaxTime("2026-11-01T04:30:00Z")).toBe("Sun, Nov. 1, 2026, 1:30 a.m.");
+    expect(halifaxTime("2026-11-01T05:30:00Z")).toBe("Sun, Nov. 1, 2026, 1:30 a.m.");
+    // Midnight and noon, and the evening before in Halifax
+    expect(halifaxTime("2026-12-16T04:00:00Z")).toBe("Wed, Dec. 16, 2026, 12:00 a.m.");
+    expect(halifaxTime("2026-12-16T16:05:00Z")).toBe("Wed, Dec. 16, 2026, 12:05 p.m.");
+    expect(halifaxTime("2026-12-16T03:59:00Z")).toBe("Tue, Dec. 15, 2026, 11:59 p.m.");
+  });
+  it("shows on a draft notice, with its status", async () => {
+    expect(await draft(notice({ startsAt: START, endsAt: END })))
+      .toContain("City Hall · Halifax\n<b>Status:</b> Upcoming\n<b>Scheduled start:</b> Sun, Dec. 20, 2026, 9:00 a.m.\n<b>Scheduled end:</b> Sun, Dec. 20, 2026, 5:00 p.m.\n\n");
+  });
+  it("shows only what's set", async () => {
+    const text = await draft({ kind: "notice", endsAt: END });
+    expect(text).toContain("City Hall · Halifax\n<b>Scheduled end:</b> Sun, Dec. 20, 2026, 5:00 p.m.\n\n");
+    expect(text).not.toMatch(/Status:|Scheduled start:/);
+  });
+  it("adds nothing to a notice without any, or to an article", async () => {
+    for (const text of [await draft({ kind: "notice" }), await draft({ statusLabel: "Upcoming" }, "article")]) {
+      expect(text).toContain("City Hall · Halifax\n\nA sentence.");
+      expect(text).not.toMatch(/Status:|Scheduled/);
+    }
+  });
+  it("shows an unreadable time escaped, as it is", async () => {
+    await makeStory("d", notice(), { stage: "draft", starts_at: "<soon> & later", ends_at: END });
+    const { tg, texts } = telegramTexts();
+    expect(await sendDraft(tg, "d")).toBe("sent");
+    expect(texts[0]).toContain("<b>Scheduled start:</b> &lt;soon&gt; &amp; later\n<b>Scheduled end:</b> Sun, Dec. 20, 2026, 5:00 p.m.");
+    const p = await env.DB.prepare("INSERT INTO pending_updates (story_id, input, author, created_at) VALUES ('d', ?, '', 0)").bind(JSON.stringify({ endsAt: "<never>" })).run();
+    expect(await sendUpdate(tg, Number(p.meta.last_row_id))).toBe("sent");
+    expect(texts[1]).toContain("<b>Scheduled end:</b> &lt;never&gt;");
+  });
+  it("stays when a long body is trimmed to fit", async () => {
+    const body = Array.from({ length: 30 }, (_, i) => `${i} ${"x".repeat(300)}`);
+    const text = await draft(notice({ startsAt: START, endsAt: END, body }));
+    expect(text.length).toBeLessThanOrEqual(4000);
+    expect(text).toContain("<b>Scheduled end:</b> Sun, Dec. 20, 2026, 5:00 p.m.");
+    expect(text).toContain("\n…\n");
+    expect(text).toContain("Source: <a href=");
   });
 });
 

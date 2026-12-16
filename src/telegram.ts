@@ -2,6 +2,7 @@
 // The bot's webhook (/telegram/webhook) handles the taps; the journalist waits on await_review meanwhile.
 // Secrets: TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID (the editor's chat; the bot tells you it on /start).
 import { Env, SITE, json } from "./env";
+import { cardDate } from "./routes/share-card";
 import { newsroomAuthorized, reviewDraft, reviewUpdate } from "./stories";
 import { KIND_LABELS, alertKind, countRecipients, pushOn, sendNotice } from "./push";
 
@@ -30,10 +31,19 @@ async function hookSecret(env: Env) {
 const bodyLine = (p: string) => p.startsWith("## ") ? `<b>${html(p.slice(3))}</b>` : html(p);
 const hostOf = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return "the source"; } };
 
+const halifaxClock = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Halifax", weekday: "short", hour: "numeric", minute: "2-digit", hourCycle: "h23" });
+/** A scheduled time as the editor reads it, in Halifax time: "Wed, Dec. 16, 2026, 9:00 a.m." Anything unreadable comes back as it is. */
+export function halifaxTime(v: unknown) {
+  const s = String(v), t = Date.parse(s);
+  if (Number.isNaN(t)) return s;
+  const p = Object.fromEntries(halifaxClock.formatToParts(t).map(x => [x.type, x.value])), h = Number(p.hour);
+  return `${p.weekday.replace(".", "")}, ${cardDate(s)}, ${h % 12 || 12}:${p.minute} ${h < 12 ? "a.m." : "p.m."}`;
+}
+
 /** Send a draft to the editor. Returns "sent", or why it wasn't. */
 export async function sendDraft(env: Env, id: string): Promise<string> {
   if (!approvalOn(env)) return "Telegram isn't set up";
-  const s = await env.DB.prepare("SELECT rowid AS n, kind, headline, dek, area, section, facts, body, means, actions, source_url FROM stories WHERE id = ?")
+  const s = await env.DB.prepare("SELECT rowid AS n, kind, headline, dek, area, section, facts, body, means, actions, source_url, status_label, starts_at, ends_at FROM stories WHERE id = ?")
     .bind(id).first<Record<string, any>>();
   if (!s) return "no such story";
   const facts: { k: string; v: string }[] = JSON.parse(s.facts || "[]"), body: string[] = JSON.parse(s.body || "[]"), means: string[] = JSON.parse(s.means || "[]"), actions: string[] = JSON.parse(s.actions || "[]");
@@ -43,6 +53,11 @@ export async function sendDraft(env: Env, id: string): Promise<string> {
     `<b>${html(s.headline)}</b>`,
     s.dek ? `<i>${html(s.dek)}</i>` : "",
     [s.section, s.area].filter(Boolean).map(html).join(" · "),
+    ...(s.kind === "notice" ? [
+      s.status_label && `<b>${LABELS.statusLabel}:</b> ${html(s.status_label)}`,
+      s.starts_at && `<b>${LABELS.startsAt}:</b> ${html(halifaxTime(s.starts_at))}`,
+      s.ends_at && `<b>${LABELS.endsAt}:</b> ${html(halifaxTime(s.ends_at))}`,
+    ].filter(Boolean) : []),
     "",
     ...facts.map(f => `• <b>${html(f.k)}:</b> ${html(f.v)}`),
   ];
@@ -99,7 +114,7 @@ ${html(KIND_LABELS[kind])}: ${people} ${people === 1 ? "device has" : "devices h
 const buttons = (approve: string, discard: string) =>
   ({ inline_keyboard: [[{ text: "✅ Approve and publish", callback_data: approve }, { text: "🗑 Discard", callback_data: discard }]] });
 
-// How each change reads in the editor's message
+// How each field reads in the editor's messages
 const LABELS: Record<string, string> = {
   headline: "Headline", dek: "Dek", area: "Area", section: "Section", statusLabel: "Status", startsAt: "Scheduled start", endsAt: "Scheduled end", supersededBy: "Replaced by",
   readMin: "Read time", reason: "Reason", source: "Source", publishedAt: "Published", kind: "Kind",
@@ -120,6 +135,7 @@ export async function sendUpdate(env: Env, n: number): Promise<string> {
     c.reopen === true ? "↩️ Moves it back to Developing Stories, with a live chat" : "",
     "",
   ];
+  for (const k of ["startsAt", "endsAt"]) if (c[k] != null) c[k] = halifaxTime(c[k]);
   for (const [k, label] of Object.entries(LABELS)) if (c[k] !== undefined) lines.push(`<b>${label}:</b> ${html(c[k] ?? "removed")}`);
   if (Array.isArray(c.facts)) lines.push("", "<b>Facts</b>", ...c.facts.map((f: any) => `• <b>${html(f.k)}:</b> ${html(f.v)}`));
   if (Array.isArray(c.actions)) lines.push("", "<b>What to do</b>", ...c.actions.map((m: string) => "• " + html(m)));
