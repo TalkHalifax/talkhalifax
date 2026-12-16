@@ -5,6 +5,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Env, SITE } from "../env";
 import { CRON_JOBS } from "./cron-jobs";
+import { labelNow } from "./story-rows";
 
 const TZ = "America/Halifax", HOUR_MS = 36e5, DAY_MS = 864e5;
 const ONLINE_FRESH_MS = 10 * 60_000, PAGE_SIZE = 100, MAX_ITEMS = 500;
@@ -197,7 +198,7 @@ export async function contentData(env: Env, args: ContentArgs, now: number): Pro
   const { screen, status, q } = args;
   const fromHour = Math.floor((now - 30 * DAY_MS) / HOUR_MS);
   const rows = await env.DB.prepare(
-    `SELECT s.id, s.kind, s.stage, s.headline, s.source_url, s.updated_at, s.version, s.status_label,
+    `SELECT s.id, s.kind, s.stage, s.headline, s.source_url, s.updated_at, s.version, s.status_label, s.starts_at, s.ends_at,
             COALESCE(rs.message_count, 0) AS messages,
             COALESCE(t.impressions, 0) AS impressions, COALESCE(t.clicks, 0) AS clicks
        FROM stories s
@@ -205,9 +206,9 @@ export async function contentData(env: Env, args: ContentArgs, now: number): Pro
        LEFT JOIN (SELECT story_id, SUM(impressions) AS impressions, SUM(clicks) AS clicks FROM story_traffic WHERE hour >= ? GROUP BY story_id) t ON t.story_id = s.id
       WHERE s.stage IN ('draft', 'developing', 'archived') AND s.kind != 'skip'
       ORDER BY s.updated_at DESC LIMIT ?`,
-  ).bind(fromHour, MAX_ITEMS).all<{ id: string; kind: string; stage: string; headline: string; source_url: string; updated_at: string; version: number; status_label: string; messages: number; impressions: number; clicks: number }>();
+  ).bind(fromHour, MAX_ITEMS).all<{ id: string; kind: string; stage: string; headline: string; source_url: string; updated_at: string; version: number; status_label: string; starts_at: string | null; ends_at: string | null; messages: number; impressions: number; clicks: number }>();
   const stories: ContentItem[] = rows.results.map(r => ({
-    id: r.id, title: r.headline, screen: screenOf(r.kind, r.stage), status: statusOf(r.stage), label: r.status_label, source: hostOf(r.source_url),
+    id: r.id, title: r.headline, screen: screenOf(r.kind, r.stage), status: statusOf(r.stage), label: labelNow(r.status_label, r.starts_at, r.ends_at, now), source: hostOf(r.source_url),
     updatedAt: r.updated_at, version: r.version, messages: r.messages, impressions: r.impressions, clicks: r.clicks,
     url: r.stage === "draft" ? null : `${SITE}/#article-${encodeURIComponent(r.id)}`,
   }));

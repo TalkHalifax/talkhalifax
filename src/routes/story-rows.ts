@@ -6,11 +6,26 @@ export interface StoryRow {
   stage: string; developing_since: string | null; archived_at: string | null; last_newsroom_update: string | null; update_note: string;
   comment_count: number; last_comment_at: number | null;
   author_id: string | null; author_name: string | null; author_bio: string | null;
+  starts_at: string | null; ends_at: string | null;
+}
+
+// Labels that already say how a notice ended (covers RESOLVED in public/views/notices.js and LIVE_SQL in src/mcp.ts)
+const SAYS_ENDED = /\b(lifted|final update|resolved|reopened|located|cancell?ed|ended|over|restored|completed)\b/i;
+
+/** The label readers see. We know a notice's schedule, not what really happened, so it never says work began or finished. */
+export function labelNow(stored: string, startsAt: string | null | undefined, endsAt: string | null | undefined, now: number) {
+  if (SAYS_ENDED.test(stored)) return stored;
+  // A missing or unparseable time is NaN, and every comparison with NaN is false
+  const start = Date.parse(startsAt ?? ""), end = Date.parse(endsAt ?? "");
+  if (now >= end) return "Scheduled time over";
+  if (/^\s*upcoming\s*$/i.test(stored) && now >= start && now < end) return "Scheduled";
+  return stored;
 }
 
 export const storyOut = (r: StoryRow, full = false) => ({
   id: r.id, kind: r.kind, status: r.status, section: r.section, area: r.area,
-  headline: r.headline, dek: r.dek, statusLabel: r.status_label, supersededBy: r.superseded_by,
+  headline: r.headline, dek: r.dek, statusLabel: labelNow(r.status_label, r.starts_at, r.ends_at, Date.now()), supersededBy: r.superseded_by,
+  startsAt: r.starts_at ?? null, endsAt: r.ends_at ?? null,
   readMin: r.read_min, reason: r.reason, source: r.source_url, publishedAt: r.published_at,
   version: r.version, updatedAt: r.updated_at,
   stage: r.stage, developingSince: r.developing_since || r.published_at, archivedAt: r.archived_at,

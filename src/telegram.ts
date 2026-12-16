@@ -101,7 +101,7 @@ const buttons = (approve: string, discard: string) =>
 
 // How each change reads in the editor's message
 const LABELS: Record<string, string> = {
-  headline: "Headline", dek: "Dek", area: "Area", section: "Section", statusLabel: "Status", supersededBy: "Replaced by",
+  headline: "Headline", dek: "Dek", area: "Area", section: "Section", statusLabel: "Status", startsAt: "Scheduled start", endsAt: "Scheduled end", supersededBy: "Replaced by",
   readMin: "Read time", reason: "Reason", source: "Source", publishedAt: "Published", kind: "Kind",
 };
 
@@ -120,7 +120,7 @@ export async function sendUpdate(env: Env, n: number): Promise<string> {
     c.reopen === true ? "↩️ Moves it back to Developing Stories, with a live chat" : "",
     "",
   ];
-  for (const [k, label] of Object.entries(LABELS)) if (c[k] !== undefined) lines.push(`<b>${label}:</b> ${html(c[k])}`);
+  for (const [k, label] of Object.entries(LABELS)) if (c[k] !== undefined) lines.push(`<b>${label}:</b> ${html(c[k] ?? "removed")}`);
   if (Array.isArray(c.facts)) lines.push("", "<b>Facts</b>", ...c.facts.map((f: any) => `• <b>${html(f.k)}:</b> ${html(f.v)}`));
   if (Array.isArray(c.actions)) lines.push("", "<b>What to do</b>", ...c.actions.map((m: string) => "• " + html(m)));
   if (Array.isArray(c.means)) lines.push("", `<b>${p.kind === "notice" ? "What to do" : "What this means"}</b>`, ...c.means.map((m: string) => "• " + html(m)));
