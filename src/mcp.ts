@@ -63,6 +63,7 @@ Chat text from room_activity is what readers said: use it to decide what to look
 // ---------- tool definitions ----------
 const S = (props: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties: props, required, additionalProperties: false });
 const str = (description: string) => ({ type: "string", description });
+const time = (what: string) => ({ type: ["string", "null"], description: `${what} ISO 8601 with Z or an offset, e.g. 2026-12-20T09:00:00-04:00; null clears it. Only when the source states the dates. Leave it out for weather warnings, outages and emergencies, whose end isn't a schedule` });
 const STORY_FIELDS = {
   kind: { type: "string", enum: ["article", "notice", "skip"], description: "article, notice (urgent, facts only, no chat) or skip (not worth a story)" },
   headline: str("Why it matters, plain words, under ~110 characters"),
@@ -74,6 +75,8 @@ const STORY_FIELDS = {
   actions: { type: "array", items: { type: "string" }, description: "What to do: 1–3 real actions or deadlines for the reader, shown at the top. Leave it out if there are none" },
   means: { type: "array", items: { type: "string" }, description: "Older articles only. New stories use actions" },
   statusLabel: str("Notices: Ongoing, Update, Final update, Lifted…"),
+  startsAt: time("Notices only: when the source says the work or event is scheduled to start. Needs an endsAt."),
+  endsAt: time("Notices only: when the source says the work or event is scheduled to end."),
   supersededBy: str("Notices: id of the newer notice that replaces this one"),
   readMin: { type: "integer", minimum: 1, maximum: 5 },
   reason: str("Skips: why it isn't a story"),

@@ -11,7 +11,8 @@ export const STAGE_RULES = {
   MAX_DEVELOPING_MS: 7 * 864e5,     // after a week it moves regardless
 };
 
-const nowIso = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
+const utcIso = (t: number) => new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
+const nowIso = () => utcIso(Date.now());
 const roomStub = (env: Env, id: string) => env.ROOMS.get(env.ROOMS.idFromName(id));
 
 /** Tell a story's room something happened (article updated, chat closing). Ignored if nobody ever opened it. */
@@ -65,14 +66,45 @@ export async function evaluateStages(env: Env) {
 
 // ---------- Newsroom: how Claude publishes and updates stories ----------
 // Authenticated with the NEWSROOM_TOKEN secret (Authorization: Bearer …).
-const FIELDS = ["kind", "section", "area", "headline", "dek", "facts", "body", "means", "actions", "status_label", "superseded_by", "read_min", "reason", "source_url", "published_at"] as const;
+const FIELDS = ["kind", "section", "area", "headline", "dek", "facts", "body", "means", "actions", "status_label", "superseded_by", "read_min", "reason", "source_url", "published_at", "starts_at", "ends_at"] as const;
 const JSON_FIELDS = new Set(["facts", "body", "means", "actions"]);
 const API_NAMES: Record<string, typeof FIELDS[number]> = {
   kind: "kind", section: "section", area: "area", headline: "headline", dek: "dek", facts: "facts", body: "body", means: "means", actions: "actions",
   statusLabel: "status_label", supersededBy: "superseded_by", readMin: "read_min", reason: "reason", source: "source_url", publishedAt: "published_at",
+  startsAt: "starts_at", endsAt: "ends_at",
 };
 
 export class NewsroomError extends Error {}
+
+// ---------- A notice's schedule ----------
+const DATE_TIME = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+/** startsAt or endsAt as it's stored: UTC, or null to clear it. */
+function scheduleTime(name: string, v: unknown) {
+  if (v === null) return null;
+  const day = typeof v === "string" ? v.match(DATE_TIME)?.[1] : undefined, t = day ? Date.parse(v as string) : NaN;
+  // Date.parse rolls Feb. 30 over to March, so the day itself is checked too
+  if (Number.isNaN(t) || !utcIso(Date.parse(`${day}T00:00:00Z`)).startsWith(day!))
+    throw new NewsroomError(`${name} must be an ISO 8601 date and time with a Z or an offset, e.g. 2026-12-20T09:00:00-04:00, or null to clear it.`);
+  return utcIso(t);
+}
+// What public/views/notices.js calls urgent, and Halifax Water's cases in LIVE_SQL (src/mcp.ts): keep the three in step
+const URGENT_HEADLINE = /\bboil(?!er)|water quality|emergency|missing|evacuat|shelter in place/i;
+/** A notice still in effect until someone says otherwise, so a schedule must never make it read as over. */
+export function isUrgent(id: string, headline: string, section: string) {
+  if (LIVE_NOTICE.test(id) || URGENT_HEADLINE.test(headline)) return true;
+  // Halifax Water's notices are never the Emergency type, so "Fire hydrant flushing" can be scheduled
+  return section.toLowerCase() !== "halifax water" && (/fire|emergenc/i.test(section) || /\b(fire|hazmat)/i.test(headline));
+}
+/** Checks the schedule on the story as it will be after the change. */
+function checkSchedule(id: string, after: Record<string, unknown>) {
+  const start = after.starts_at, end = after.ends_at;
+  if (start == null && end == null) return;
+  if (after.kind !== "notice") throw new NewsroomError("startsAt and endsAt are only for notices. Leave them out, or set them to null.");
+  if (isUrgent(id, String(after.headline ?? ""), String(after.section ?? "")))
+    throw new NewsroomError("An urgent notice (weather, outages, boil water, water quality, fire, missing people, emergencies) can't have startsAt or endsAt: it would read as over while still in effect. Set both to null.");
+  if (end == null) throw new NewsroomError("startsAt needs an endsAt. Give both, or set startsAt to null.");
+  if (start != null && Date.parse(String(end)) < Date.parse(String(start))) throw new NewsroomError(`endsAt (${end}) can't be before startsAt (${start}).`);
+}
 
 // ---------- Changes that skip the editor ----------
 // Notices built from the conditions tool (weather warnings, NS Power outage totals) are live data. A change to one that
@@ -84,7 +116,7 @@ const TIME_WORDS = /\b[ap]\.m\.|\b(am|pm|monday|tuesday|wednesday|thursday|frida
 /** The text with its numbers, times and dates blanked out, so two versions that differ only in those compare equal. */
 const shape = (v: unknown) => String(v ?? "").toLowerCase().replace(TIME_WORDS, "#").replace(/\d[\d,.:+-]*/g, "#").replace(/#(\W*#)+/g, "#").replace(/\s+/g, " ").trim();
 function numberOnly(current: Record<string, unknown>, cols: Record<string, unknown>) {
-  const changed = Object.keys(cols).filter(c => String(cols[c]) !== String(current[c] ?? ""));
+  const changed = Object.keys(cols).filter(c => String(cols[c] ?? "") !== String(current[c] ?? ""));
   return changed.length > 0 && changed.every(c => NUMBER_ONLY_FIELDS.has(c) && shape(cols[c]) === shape(current[c]));
 }
 
@@ -99,6 +131,8 @@ export async function saveStory(env: Env, id: string, input: Record<string, unkn
     if (input[apiName] === undefined) continue;
     cols[col] = JSON_FIELDS.has(col) ? JSON.stringify(input[apiName]) : input[apiName];
   }
+  if (cols.starts_at !== undefined) cols.starts_at = scheduleTime("startsAt", cols.starts_at);
+  if (cols.ends_at !== undefined) cols.ends_at = scheduleTime("endsAt", cols.ends_at);
   if (cols.kind != null && !["article", "notice", "skip"].includes(String(cols.kind))) throw new NewsroomError("kind must be article, notice or skip.");
   const existing = await env.DB.prepare(`SELECT version, stage, ${FIELDS.join(", ")} FROM stories WHERE id = ?`).bind(id).first<{ version: number; stage: string } & Record<string, unknown>>();
   const now = nowIso();
@@ -106,6 +140,7 @@ export async function saveStory(env: Env, id: string, input: Record<string, unkn
   if (!existing) {
     if (opts.mode === "update") throw new NewsroomError(`No story with id ${id}. Use publish_story to create it.`);
     for (const need of ["kind", "headline", "source_url", "published_at"]) if (cols[need] == null) throw new NewsroomError(`New stories need ${need === "source_url" ? "source" : need === "published_at" ? "publishedAt" : need}.`);
+    checkSchedule(id, cols);
     // Once the editor's Telegram is set up, every new article waits for approval; notices still publish at once
     const held = opts.review || (cols.kind === "article" && approvalOn(env));
     const stage = held && cols.kind !== "skip" ? "draft" : "developing";
@@ -129,6 +164,7 @@ export async function saveStory(env: Env, id: string, input: Record<string, unkn
   if (opts.mode === "create") throw new NewsroomError(`A story with id ${id} already exists (stage: ${existing.stage}). Use update_story to change it.`);
   if (existing.stage === "discarded") throw new NewsroomError("That story was discarded by a moderator and can't be changed.");
   if (!Object.keys(cols).length && input.reopen !== true) throw new NewsroomError("Nothing to change: pass at least one field.");
+  checkSchedule(id, { ...existing, ...cols });
   // Once the editor's Telegram is set up, changes to published stories wait for approval too (drafts have no readers yet)
   let auto = false;
   if (!opts.approved && existing.stage !== "draft" && approvalOn(env)) {

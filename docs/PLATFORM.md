@@ -66,6 +66,8 @@ And a **stage**:
   no chat for 3 hours, or after a week.
 - `archived`: under Articles, chat closed, comments open. A significant follow-up can reopen it.
 
+A notice can carry the start and end its source schedules (`starts_at`, `ends_at`; `startsAt` and `endsAt` in the API and tools, null when the source gives none, #179). The label readers see follows the clock: "Upcoming", then "Scheduled", then "Scheduled time over". `get_story` still shows the stored label.
+
 Every change is a new row in `story_versions`. Changes to published stories wait in `pending_updates` (ids like `u12`)
 until the editor approves.
 

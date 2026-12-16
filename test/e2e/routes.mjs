@@ -154,6 +154,8 @@ const SEED_MIXED = [
   mixedNotice("e2e-notice-updated", "developing", "A notice with an update", hoursBefore(72), { updated: hoursBefore(12), version: 2 }),
   mixedNotice("e2e-notice-draft", "draft", "A draft notice", now),
   mixedNotice("e2e-notice-superseded", "archived", "A notice that was replaced", hoursBefore(6), { supersededBy: "e2e-notice" }),
+  // #179: its schedule has passed. Already resolved and out of Latest, so its label changes nothing else here
+  `UPDATE stories SET status_label = 'Upcoming', starts_at = '${hoursBefore(5)}', ends_at = '${hoursBefore(1)}' WHERE id = 'e2e-notice-superseded';`,
 ].join(" ");
 // Latest, exactly, in order: e2e-article (at `now`), then the updated notice (12 h ago), e2e-api-archived (a day),
 // the ended notice (36 h) and e2e-long (two days). Never drafts, developing articles or the superseded notice, and
@@ -1618,6 +1620,10 @@ try {
     const ids = (r.body?.stories || []).map(s => s.id);
     ok(r.status === 200 && ["e2e-developing", "e2e-article", "e2e-api-archived"].every(id => ids.includes(id)), "api: /api/stories lists developing and archived stories", http(r));
     ok(!ids.includes("e2e-api-draft"), "api: /api/stories leaves out drafts");
+    // #179: a notice saved as Upcoming reads Scheduled time over once its end has passed; one without times is untouched
+    const timed = r.body?.stories?.find(s => s.id === "e2e-notice-superseded"), untimed = r.body?.stories?.find(s => s.id === "e2e-notice");
+    ok(timed?.statusLabel === "Scheduled time over" && timed.startsAt === hoursBefore(5) && timed.endsAt === hoursBefore(1), "api: a notice past its scheduled end says Scheduled time over, with its times", JSON.stringify([timed?.statusLabel, timed?.startsAt, timed?.endsAt]));
+    ok(untimed?.statusLabel === "" && untimed.startsAt === null && untimed.endsAt === null, "api: a notice without times keeps its label, with null times", JSON.stringify([untimed?.statusLabel, untimed?.startsAt, untimed?.endsAt]));
     r = await api("POST", "/api/stories");
     ok(r.status === 200, "api: POST /api/stories (today: 200, no method check, JOB-10 may change)", http(r));
     r = await api("GET", "/api/stories/e2e-article");

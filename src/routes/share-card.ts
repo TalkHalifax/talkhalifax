@@ -105,7 +105,7 @@ function sourceName(sourceUrl: string): string {
 const MONTHS = ["Jan.", "Feb.", "March", "April", "May", "June", "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec."];
 const halifaxDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Halifax", year: "numeric", month: "numeric", day: "numeric" });
 
-function cardDate(publishedAt: string): string {
+export function cardDate(publishedAt: string): string {
   const at = Date.parse(publishedAt);
   if (Number.isNaN(at)) return "";
   const p = Object.fromEntries(halifaxDay.formatToParts(at).map(x => [x.type, x.value]));
