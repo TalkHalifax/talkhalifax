@@ -36,7 +36,7 @@ Live at https://talkhalifax.ca (`talkhalifax.com` and `.org` redirect there). Th
 | Moderation | `src/moderation.ts` | Reports, bans, purges, account deletion |
 | Newsroom MCP | `src/mcp.ts` | The tools agents use (below) |
 | Telegram | `src/telegram.ts` | Drafts and held updates to the editor with buttons; plain notes |
-| Weather | `src/weather.ts` | Environment Canada's current conditions for the small line in the header and phone menu. Wind chill and humidex are used only when they apply at that temperature, because the feed can carry stale values. Its link is used only if it's an absolute `http://` or `https://` URL; anything else links to Environment Canada's Halifax page (#168) |
+| Weather | `src/weather.ts` | Environment Canada's current conditions for the small line in the header. Wind chill and humidex are used only when they apply at that temperature, because the feed can carry stale values. Its link is used only if it's an absolute `http://` or `https://` URL; anything else links to Environment Canada's Halifax page (#168) |
 | Weather warnings | `src/alerts.ts` | Environment Canada warnings, watches and statements for the banners, Notices and `conditions`. Feed links are untrusted: a warning's link is used only if it's an absolute `http://` or `https://` URL, falling back to the feed's own link, then to weather.gc.ca (#168) |
 | Site | `public/index.html`, `public/styles.css`, `public/app.js`, `public/api.js`, `public/chat.js`, `public/views/` | The page and the CSS design system (`styles.css`, see [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md)). `app.js` is an ES module with the shared helpers, state and routing; `api.js` fetches from `/api`, `chat.js` runs the live chat, and `views/` has one module per view (`home`, `articles`, `notices`, `article`, `moderation`, `user`, `reset`, `profile`). No bundler. The service worker caches every one of these files for offline use: add a new module to `SHELL_FILES` in `sw.js` and bump `VERSION` |
 | Transit map | `src/transit.ts`, `public/transit.js`, `scripts/build-transit.mjs` | Live buses and ferries and service alerts from Halifax Transit's GTFS-realtime feeds; route lines and names from its GTFS schedule |
@@ -83,7 +83,7 @@ P3 `decisions`, P4 `community`.
 | halifaxwater.ca notices, alerts and news | Water notices (boil-water advisories, shut-offs, main repairs, traffic advisories) | same; `scan_sources` lists it under `unavailable` if the site can't be read, and marks `sourceChanged` on a page edited since we last handled it. Urgent notices get hourly check-ins |
 | news.novascotia.ca | Provincial stories that touch Halifax | same |
 | rcmp.ca (Halifax-area detachments) | Police notices, always reviewed | same |
-| Environment Canada | Weather warnings (notices and banners), current conditions (header and menu) | `conditions`, cron |
+| Environment Canada | Weather warnings (notices and banners), current conditions (header) | `conditions`, cron |
 | Nova Scotia Power outage map | Outage notices (2,000+ customers) | `conditions` |
 | Halifax Transit GTFS-realtime (gtfs.halifax.ca) | Transit map: vehicle positions and service alerts | `/api/transit/*`, fetched at most every 12 s (alerts 2 min) per Worker isolate |
 | Halifax Transit GTFS schedule | Transit map: routes, lines, headsigns, stop names | `.github/workflows/transit.yml`, started daily by the Worker's cron. Up to 3 days before a new schedule starts, it rebuilds with `scripts/build-transit.mjs`, tests, pushes a `transit/schedule-<version>` branch and opens a "New Transit schedule" issue saying when to merge. The pull request is opened and merged by hand, which deploys it. The cron warns the editor from the schedule's last day |
@@ -102,7 +102,11 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
 
 ## Site features
 
-- **Weather**: icon and "Feels like" in the header on desktop (the temperature alone on narrow screens) and at the bottom of the phone menu, linking to Environment Canada. Hidden if the reading is over 3 hours old.
+- **Getting around**: the sections run along the header above 760px. At 760px and under (#185) a tab bar stays at the
+  bottom of the screen: Home, Notices (with a mark while any are urgent), Events, Transit and You, the profile. Articles
+  has no tab: Home's Latest ends with "All articles", and the footer lists every section. A live chat's bar takes the tab
+  bar's place, and the tab bar is hidden while someone types on a touch phone.
+- **Weather**: icon and "Feels like" in the header (the temperature alone on narrow screens), linking to Environment Canada. Hidden if the reading is over 3 hours old.
 - **Home**: a front page plus a feed.
   - **Developing:** every developing story as a pinned card with its live people count, the most recently updated first.
   - **Latest** (#137): one feed of settled articles and published notices together, up to 24, the most recently
@@ -121,7 +125,7 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
   - **The alert bar** under the header holds weather warnings, then urgent notices from the last week, the most urgent
     first. Any beyond the first fold behind "+N more". Right now never repeats a notice the bar holds, folded or not.
   - **Below 1024px** (#141): no tabs. Home is the alert bar, Developing and Latest; Right now isn't shown. Its
-    contents are elsewhere: weather in the header and menu, watches and notices on Notices, urgent items in the alert
+    contents are elsewhere: weather in the header, watches and notices on Notices, urgent items in the alert
     bar.
   - **Below 760px:** Developing becomes a sideways swipe row, and the next card peeks in.
 - **Transit** (`#transit`, or `#transit-<route>`): a live map of every bus and ferry (MapLibre, OpenFreeMap tiles),
@@ -164,7 +168,7 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
   - **Password reset:** password accounts have no email, so a moderator makes a one-time reset link from the person's
     profile (valid 1 hour) and sends it to them. Anyone signed in can change their password or delete their account
     from their profile.
-- **Privacy** page at `/#privacy`, linked from the footer, menu and sign-up. The cron deletes rate-limit counters (some
+- **Privacy** page at `/#privacy`, linked from the footer and sign-up. The cron deletes rate-limit counters (some
   keyed by IP address) after a day, and expired sessions and reset links. Workers Logs keep each request for up to 7
   days (see Request logs under Web security settings). Change the notice if either changes.
 

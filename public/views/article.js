@@ -122,6 +122,10 @@ async function renderArticle(keepLink = false) {
   const id = S.article;
   if (!keepLink) shareByHand = null;
   v.classList.remove("wide");
+  // Empty the page first, so a chat from before is gone for applyChatState (and the phone tab bar is back) whatever this
+  // story turns out to be; a developing one puts its chat in below and calls it again
+  v.innerHTML = "";
+  applyChatState();
   let a = S.full[id];
   if (!a) {
     v.innerHTML = `${back()}<div class="msg" style="margin-top:20px">Loading…</div>`;
@@ -270,6 +274,7 @@ function commentHTML(c, replies) {
     </div>`;
 }
 function renderComments() {
+  if (!$("#cmList")) return; // the story went back to developing while a request or timer ran: no comments section to fill
   const tops = CM.list.filter(c => !c.parentId);
   const total = CM.list.length;
   $("#cmCount").textContent = `${total} ${total === 1 ? "comment" : "comments"}`;

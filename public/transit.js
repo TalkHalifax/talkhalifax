@@ -320,11 +320,11 @@
     .tr-foot { margin: 12px 0 0; font-size: 12.5px; color: var(--muted); }
     .tr-foot a { color: inherit; }
     .maplibregl-ctrl-group { background: var(--field) !important; }
-    /* Phones: the map fills the screen under the header, with the route bar and the details sheet floating on it */
+    /* Phones: the map fills the screen between the header and the tab bar, with the route bar and the details sheet floating on it */
     @media (max-width: 760px) {
       body.transit-view { overflow: hidden; }
       body.transit-view footer { display: none; }
-      #transit { position: fixed; z-index: 5; inset: calc(env(safe-area-inset-top, 0px) + var(--hdr, 56px)) 0 0; max-width: none; margin: 0; padding: 0; }
+      #transit { position: fixed; z-index: 5; inset: calc(env(safe-area-inset-top, 0px) + var(--hdr, 56px)) 0 calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); max-width: none; margin: 0; padding: 0; }
       .tr-body { display: block; position: absolute; inset: 0; height: auto; min-height: 0; }
       #transit .tr-map { position: absolute; inset: 0; border: 0; border-radius: 0; } /* beats maplibregl-map's position: relative */
       .tr-top, .tr-side { position: absolute; z-index: 2; left: max(10px, env(safe-area-inset-left, 0px)); right: max(10px, env(safe-area-inset-right, 0px));
@@ -335,7 +335,7 @@
       .tr-status { font-size: 12.5px; line-height: 1.35; }
       .tr-pick { flex: none; }
       .tr-pick select { max-width: 44vw; }
-      .tr-side { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); max-height: 45%; padding: 12px 14px; border-radius: var(--radius-l); }
+      .tr-side { bottom: 10px; max-height: 45%; padding: 12px 14px; border-radius: var(--radius-l); }
       .tr-side .tr-hint:only-child { margin: 0; }
       .tr-foot { display: none; }
       .tr-map .maplibregl-ctrl-top-right { top: var(--tr-top, 70px); }

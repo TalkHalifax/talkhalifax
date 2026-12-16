@@ -53,6 +53,7 @@
         <section class="home-sec" id="feedSec" hidden>
           <div class="sec-head"><h2 id="feedH">Latest</h2></div>
           <div class="feed" id="feed"></div>
+          <a class="more" href="#articles" data-go="articles">All articles</a>
         </section>
       </div>
       <aside class="home-rail" id="homeRail" aria-labelledby="railH" hidden>
@@ -148,7 +149,6 @@
 
 </main>
 
-<dialog class="drawer" id="navDrawer" aria-label="Menu" tabindex="-1"></dialog>
 <dialog class="install" id="installCard" aria-labelledby="insTitle"></dialog>
 
 <footer class="site-foot">
@@ -196,6 +196,30 @@
     </div>
   </div>
 </footer>
+
+<!-- Phones only (760px and under): the tab bar. In each icon, .f is filled and .k is cut out of it on the current tab -->
+<nav class="tabbar" id="tabBar" aria-label="Main">
+  <button type="button" data-go="home">
+    <span class="tab-i"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M4 10.5L12 4l8 6.5V20H4z"/><path class="k" d="M12 15.5V20"/></svg></span>
+    <span>Home</span>
+  </button>
+  <button type="button" data-go="notices" id="tabNotices">
+    <span class="tab-i"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M3.5 11L20 6v12L3.5 14z"/><path d="M11.4 16.8a3 3 0 1 1-5.8-1.8"/></svg><span class="tab-dot" id="tabUrgent" hidden></span></span>
+    <span>Notices</span>
+  </button>
+  <button type="button" data-go="events">
+    <span class="tab-i"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect class="f" x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M8 3.5V7M16 3.5V7"/><path class="k" d="M4 10.5h16"/></svg></span>
+    <span>Events</span>
+  </button>
+  <button type="button" data-go="transit">
+    <span class="tab-i"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect class="f" x="5" y="4" width="14" height="14" rx="2.5"/><path d="M8 18v2.5M16 18v2.5"/><path class="k" d="M5 11.5h14M8.5 14.8h.01M15.5 14.8h.01"/></svg></span>
+    <span>Transit</span>
+  </button>
+  <button type="button" data-go="profile" id="tabYou">
+    <span class="tab-i"><span class="tab-me" id="tabMe" hidden></span><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle class="f" cx="12" cy="8.5" r="3.8"/><path class="f" d="M4.5 20c1.4-3.6 4.2-5.4 7.5-5.4s6.1 1.8 7.5 5.4"/></svg></span>
+    <span>You</span>
+  </button>
+</nav>
 
 <script type="module" src="/app.js"></script>
 <script src="/stats.js" defer></script>
