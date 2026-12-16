@@ -1,6 +1,6 @@
 import { Env } from "./env";
 
-// The small weather line in the header and the phone menu: Environment Canada's current conditions for Halifax.
+// The small weather line in the header: Environment Canada's current conditions for Halifax.
 const ECCC = "https://api.weather.gc.ca/collections/citypageweather-realtime/items?f=json&identifier=ns-19";
 const FALLBACK_URL = "https://weather.gc.ca/en/location/index.html?coords=44.65,-63.6";
 const STALE_MS = 45 * 60_000;

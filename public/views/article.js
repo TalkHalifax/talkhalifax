@@ -244,7 +244,8 @@ const CM = { list: [], replyTo: null, armed: null, armedTimer: null };
 async function loadComments(id) {
   try { CM.list = (await getJSON(`/api/stories/${encodeURIComponent(id)}/comments`)).comments; }
   catch (e) { if ($("#cmList")) $("#cmList").innerHTML = `<li class="msg" style="border:0">Couldn't load comments.</li>`; return; }
-  if (S.article === id) renderComments();
+  // The story can have gone back to developing while these loaded: then there's no comments section to fill
+  if (S.article === id && $("#cmList")) renderComments();
 }
 function composeHTML(kind) {
   return `<div class="c-compose" data-kind="${kind}">
