@@ -338,6 +338,17 @@ try {
       await wait(500);
       return p;
     };
+    // The address names the view (#notices) and so does its section's id, so the browser scrolls to the section as the page
+    // finishes loading. That must land at the very top, not with the heading under the sticky header (#187).
+    {
+      const at = {};
+      for (const hash of ["", "home", "notices", "articles", "privacy"]) {
+        const p = await open(hash);
+        at["#" + hash] = await p.evaluate(() => ({ y: Math.round(scrollY), room: document.documentElement.scrollHeight - innerHeight }));
+        await p.close();
+      }
+      ok(Object.values(at).every(v => v.y === 0) && Object.values(at).some(v => v.room > 100), `${label}: pages open at the top`, JSON.stringify(at));
+    }
     const view = p => p.evaluate(() => [...document.querySelectorAll("main > section.view")].filter(s => !s.hidden).map(s => s.id).join(","));
     // A story loads from the API after the page does, so wait for it rather than guessing how long that takes
     const heading = async (p, want) => {
