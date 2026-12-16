@@ -164,12 +164,16 @@ npx wrangler d1 delete th-restore-test
    mkdir C:\restore
    npx wrangler d1 execute talkhalifax --remote --json --command "SELECT id FROM message_index WHERE deleted = 1" | Out-File -Encoding utf8 C:\restore\deleted-messages.json
    npx wrangler d1 execute talkhalifax --remote --json --command "SELECT id FROM comments WHERE deleted = 1" | Out-File -Encoding utf8 C:\restore\deleted-comments.json
+   npx wrangler d1 execute talkhalifax --remote --json --command "SELECT id FROM message_index WHERE deleted = 1 AND text = ''" | Out-File -Encoding utf8 C:\restore\erased-messages.json
+   npx wrangler d1 execute talkhalifax --remote --json --command "SELECT id FROM comments WHERE deleted = 1 AND text = ''" | Out-File -Encoding utf8 C:\restore\erased-comments.json
    npx wrangler d1 execute talkhalifax --remote --json --command "SELECT id FROM users WHERE provider = 'deleted'" | Out-File -Encoding utf8 C:\restore\deleted-accounts.json
    ```
    - These lists cover every message and comment marked deleted: ones people deleted one by one, ones moderators
-     removed, ones taken down with a deleted account, and chats that came down when a story moved to Articles.
+     removed, ones taken down with a deleted account, and chats that came down when a story moved to Articles. The two
+     `erased` lists are the ones among them whose words were erased too, because their writer deleted them (since #178)
+     or deleted their account.
    - If a file is empty or isn't JSON (wrangler prints errors to the screen, not the file), stop: don't restore until
-     all three are saved. An empty `results` list is fine (nothing of that kind is deleted).
+     all five are saved. An empty `results` list is fine (nothing of that kind is deleted).
    - Anything deleted after you record is missed. Go straight on to step 4; if more than a couple of minutes pass,
      record again.
    - The files are ids only, but they say who deleted what: treat them like the export in 3.2. Never commit, upload or
@@ -197,13 +201,22 @@ npx wrangler d1 delete th-restore-test
        words.
      - **Check:** `SELECT COUNT(*) FROM users WHERE provider <> 'deleted' AND id IN (...)` returns 0, and
        `SELECT COUNT(*) FROM sessions WHERE user_id IN (...)` returns 0.
-   - **Messages and comments:** a row deleted after the target is back and showing again until it's deleted again.
+   - **Erased messages and comments, before the next step:** the restore brings back words their writers erased. For
+     every id in `erased-messages.json`, whatever its `deleted` value is now, in batches of up to 500 ids per command:
+     `npx wrangler d1 execute talkhalifax --remote --command "UPDATE message_index SET deleted = 1, text = '' WHERE id IN ('<id>', '<id>', ...)"`
+     and the same with `comments` and the ids from `erased-comments.json`.
+     - **Changes:** erases the words of those rows for good and marks them deleted, the same as their writer deleting
+       them on the site.
+     - **Check:** `SELECT COUNT(*) FROM message_index WHERE (deleted = 0 OR text <> '') AND id IN (...)` on each batch
+       returns 0, and the same for `comments`.
+   - **Other deleted messages and comments:** a row deleted after the target is back and showing again until it's deleted again.
      To keep the batches short, first list what is live again after the restore (read-only):
      `SELECT id FROM message_index WHERE deleted = 0` and the same for `comments`; only ids in both that list and the
      recorded file need marking. Mark them deleted, in batches of up to 500 ids per command:
      `npx wrangler d1 execute talkhalifax --remote --command "UPDATE message_index SET deleted = 1 WHERE deleted = 0 AND id IN ('<id>', '<id>', ...)"`
      and the same with `comments` and the ids from `deleted-comments.json`.
-     - **Changes:** marks those rows deleted, the same as deleting them on the site. Rows already deleted, and ids
+     - **Changes:** marks those rows deleted and keeps their words, the same as a moderator removing them on the site. Rows
+       already deleted, and ids
        written after the target (gone with the restore), are left as they are.
      - **Check:** `SELECT COUNT(*) FROM message_index WHERE deleted = 0 AND id IN (...)` on each batch returns 0, and
        the same for `comments`.
