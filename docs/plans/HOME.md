@@ -1,6 +1,6 @@
 # The home that shapes itself around you: plan
 
-_Draft, December 15, 2026. Proposed, not approved: nothing here is built until the editor says so._
+_Approved by the editor, December 16, 2026, and open to change as we go. What they decided is at the end._
 
 ## The idea
 
@@ -10,7 +10,8 @@ touches a setting, and it's easy to change for someone who wants to.
 ## What's there today
 
 - Home shows developing stories, then Latest. Weather and notices sit in a "Right now" column on a wide screen.
-- On a phone, weather and notices are behind a Notices tab, so you don't see them when you open the app.
+- On a phone, Home shows neither weather nor everyday notices, and every section is behind the menu on the profile
+  button. Only urgent warnings show when you open the app.
 - Events and Transit have their own pages and don't appear on Home at all.
 - Everyone gets the same page. The only choices we remember are small ones, such as hiding the chat and event filters.
 
@@ -25,8 +26,17 @@ Home becomes a set of blocks. On a phone, top to bottom:
 5. **Latest.** A short list of settled stories.
 6. **You're caught up.** The page ends, with links to everything else.
 
-On a desktop, Right now and Today in Halifax sit in the side column. The phone tabs (All, News, Notices) go away,
-because the page now shows all of it.
+On a desktop, Right now and Today in Halifax sit in the side column.
+
+## Getting around on a phone
+
+A bar of five tabs stays at the bottom of the screen, an icon with a short name under it: **Home, Notices, Events,
+Transit, You**. It replaces the slide-out menu, so every section is one tap away.
+
+- **Articles** has no tab. Home's Latest ends with a link to all of them, and the footer still lists every section.
+- **Weather** moves from the menu to the top of the page.
+- **On a story with a live chat,** the chat bar takes the bottom of the screen instead, so the two never stack.
+- **On a desktop** the sections stay along the top.
 
 **Transit** is a block too, off at first: service alerts for the routes you pick.
 
@@ -56,10 +66,11 @@ Each step is its own pull request, and the site works after every one.
 
 | Step | What | What you'd notice |
 |---|---|---|
-| 1 | Rebuild Home's insides as blocks | Nothing, on purpose |
-| 2 | The standard layout, with events and an ending | The new Home |
-| 3 | Edit home, saved on the device | Blocks on, off and reordered |
-| 4 | The "Make this yours" card, large text, the Transit block | The full first version |
+| 1 | The bottom tab bar on phones | Every section one tap away |
+| 2 | Rebuild Home's insides as blocks | Nothing, on purpose |
+| 3 | The standard layout, with events and an ending | The new Home |
+| 4 | Edit home, saved on the device | Blocks on, off and reordered |
+| 5 | The "Make this yours" card, large text, the Transit block | The full first version |
 
 ## How we'll know it works
 
@@ -68,10 +79,11 @@ Each step is its own pull request, and the site works after every one.
 - It loads as fast as today's Home on a phone.
 - Urgent warnings can't be turned off or pushed down.
 
-## Decisions for the editor
+## What the editor decided
 
-1. **Can readers turn off notices?** Proposed: yes for everyday notices, never for urgent warnings.
-2. **Do the phone tabs go away?** Proposed: yes.
-3. **Save on the device only at first, with no syncing?** Proposed: yes.
-4. **Is this the right order for the standard layout?** Proposed above. The main question is whether weather and
-   notices come before stories.
+On December 16, 2026. Any of these can change as we learn.
+
+1. **Notices:** readers can turn off everyday notices, never urgent warnings.
+2. **Phones:** a tab bar along the bottom, the way Instagram does it.
+3. **Saving:** on the device only at first, with no syncing.
+4. **Order:** weather and notices come before stories.
