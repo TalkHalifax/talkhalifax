@@ -36,11 +36,11 @@ Live at https://talkhalifax.ca (`talkhalifax.com` and `.org` redirect there). Th
 | Moderation | `src/moderation.ts` | Reports, bans, purges, account deletion |
 | Newsroom MCP | `src/mcp.ts` | The tools agents use (below) |
 | Telegram | `src/telegram.ts` | Drafts and held updates to the editor with buttons; plain notes |
-| Weather | `src/weather.ts` | Environment Canada's current conditions for the small line in the header. Wind chill and humidex are used only when they apply at that temperature, because the feed can carry stale values. Its link is used only if it's an absolute `http://` or `https://` URL; anything else links to Environment Canada's Halifax page (#168) |
+| Weather | `src/weather.ts` | Environment Canada's current conditions for the small line in the header and Home's Right now. Wind chill and humidex are used only when they apply at that temperature, because the feed can carry stale values. Its link is used only if it's an absolute `http://` or `https://` URL; anything else links to Environment Canada's Halifax page (#168) |
 | Weather warnings | `src/alerts.ts` | Environment Canada warnings, watches and statements for the banners, Notices and `conditions`. Feed links are untrusted: a warning's link is used only if it's an absolute `http://` or `https://` URL, falling back to the feed's own link, then to weather.gc.ca (#168) |
 | Site | `public/index.html`, `public/styles.css`, `public/app.js`, `public/api.js`, `public/chat.js`, `public/views/` | The page and the CSS design system (`styles.css`, see [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md)). `app.js` is an ES module with the shared helpers, state and routing; `api.js` fetches from `/api`, `chat.js` runs the live chat, and `views/` has one module per view (`home`, `articles`, `notices`, `article`, `moderation`, `user`, `reset`, `profile`). No bundler. The service worker caches every one of these files for offline use: add a new module to `SHELL_FILES` in `sw.js` and bump `VERSION` |
 | Transit map | `src/transit.ts`, `public/transit.js`, `scripts/build-transit.mjs` | Live buses and ferries and service alerts from Halifax Transit's GTFS-realtime feeds; route lines and names from its GTFS schedule |
-| Events | `src/events.ts`, `public/events.js` | The Events tab: Halifax Public Libraries' events for the next two weeks, stored in `feeds` ('events') and shown as the library lists them. The feed refuses Cloudflare, so a GitHub Action (`.github/workflows/events.yml`, started every 6 hours by the Worker's cron, `src/github-jobs.ts`) runs `scripts/fetch-events.mjs`, which posts the raw RSS pages to `POST /api/events/ingest` (Bearer `EVENTS_TOKEN`); the Worker parses and stores them. Feed links and pictures are untrusted: only absolute `https://` links are kept (anything else links to the library's events page), and only `https://` pictures with no quote, parenthesis, backslash or space (anything else shows no picture). `public/events.js` checks both again before rendering |
+| Events | `src/events.ts`, `public/events.js` | The Events tab and Home's Today in Halifax: Halifax Public Libraries' events for the next two weeks, stored in `feeds` ('events') and shown as the library lists them. The feed refuses Cloudflare, so a GitHub Action (`.github/workflows/events.yml`, started every 6 hours by the Worker's cron, `src/github-jobs.ts`) runs `scripts/fetch-events.mjs`, which posts the raw RSS pages to `POST /api/events/ingest` (Bearer `EVENTS_TOKEN`); the Worker parses and stores them. Feed links and pictures are untrusted: only absolute `https://` links are kept (anything else links to the library's events page), and only `https://` pictures with no quote, parenthesis, backslash or space (anything else shows no picture). `public/events.js` checks both again before rendering |
 | Push alerts | `src/push.ts`, `public/alerts.js` | Readers opt in from the Alerts section of their profile, no account needed (kinds, quiet hours; `/#alerts` links land there). A new live notice offers the editor "Send alert" on Telegram; only that tap sends. Web Push with VAPID and aes128gcm, done with WebCrypto. An address is deleted when the reader turns alerts off, when its push service says it's no longer valid (or refuses it as invalid while that service is working), after five failed alerts with none getting through in between (a failure, or a refusal as invalid, counts only when that push service was working in the send: the same alert reached another address there and at least half its deliveries there got through (`MIN_OK_SHARE`; 404 and 410 answers are left out of that share), so an outage, a degraded service or a blanket refusal there removes no one, #158, #164), or by the daily cron job `push sweep` (`sweepSubscriptions`, at most once a day, gated by the `push-sweep` row in `feeds`) once nothing has reached or changed it in 180 days (`SWEEP_AFTER_DAYS`, #58) |
 | App shell | `public/sw.js`, `public/manifest.webmanifest`, `public/icons/` | Installable app; the service worker keeps the shell, stories you've read and the events list for offline reading, and shows push alerts. When the browser replaces a push subscription, its `pushsubscriptionchange` handler carries the old one's kinds and quiet hours over to the new one, if the old one was still subscribed, and removes the old one (#57); it logs nothing |
 | Anonymous counts | `src/stats.ts`, `public/stats.js` | Open pages report to one `StatsHub` Durable Object about every 2 minutes (`POST /api/stats`, capped per IP address by the `STATS_LIMIT` rate limiter; reports over the cap are dropped). It writes totals to D1: each story's impressions and clicks per hour, every 10 minutes, and how many pages are open every 5 minutes. A page's random id stays in the hub's memory for at most about 6 minutes and never reaches D1 |
@@ -83,11 +83,11 @@ P3 `decisions`, P4 `community`.
 | halifaxwater.ca notices, alerts and news | Water notices (boil-water advisories, shut-offs, main repairs, traffic advisories) | same; `scan_sources` lists it under `unavailable` if the site can't be read, and marks `sourceChanged` on a page edited since we last handled it. Urgent notices get hourly check-ins |
 | news.novascotia.ca | Provincial stories that touch Halifax | same |
 | rcmp.ca (Halifax-area detachments) | Police notices, always reviewed | same |
-| Environment Canada | Weather warnings (notices and banners), current conditions (header) | `conditions`, cron |
+| Environment Canada | Weather warnings (notices and banners), current conditions (header and Home) | `conditions`, cron |
 | Nova Scotia Power outage map | Outage notices (2,000+ customers) | `conditions` |
 | Halifax Transit GTFS-realtime (gtfs.halifax.ca) | Transit map: vehicle positions and service alerts | `/api/transit/*`, fetched at most every 12 s (alerts 2 min) per Worker isolate |
 | Halifax Transit GTFS schedule | Transit map: routes, lines, headsigns, stop names | `.github/workflows/transit.yml`, started daily by the Worker's cron. Up to 3 days before a new schedule starts, it rebuilds with `scripts/build-transit.mjs`, tests, pushes a `transit/schedule-<version>` branch and opens a "New Transit schedule" issue saying when to merge. The pull request is opened and merged by hand, which deploys it. The cron warns the editor from the schedule's last day |
-| Halifax Public Libraries events (BiblioCommons RSS) | Events tab, listed as posted | Fetched by the Events GitHub Action every 6 hours (about 16 requests) and posted to the Worker; the cron warns the editor when it's over 26 hours old |
+| Halifax Public Libraries events (BiblioCommons RSS) | Events tab and Home, listed as posted | Fetched by the Events GitHub Action every 6 hours (about 16 requests) and posted to the Worker; the cron warns the editor when it's over 26 hours old |
 | Google Trends (Nova Scotia) | Signal: raises lead priority | `trending` |
 | r/halifax | Signal: something may be happening | `trending` |
 
@@ -107,27 +107,24 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
   has no tab: Home's Latest ends with "All articles", and the footer lists every section. A live chat's bar takes the tab
   bar's place, and the tab bar is hidden while someone types on a touch phone.
 - **Weather**: icon and "Feels like" in the header (the temperature alone on narrow screens), linking to Environment Canada. Hidden if the reading is over 3 hours old.
-- **Home**: a front page plus a feed.
-  - **Developing:** every developing story as a pinned card with its live people count, the most recently updated first.
-  - **Latest** (#137): one feed of settled articles and published notices together, up to 24, the most recently
-    changed first (the latest of published, developing since and last update; ties go to the later published, then
-    the id). Notices replaced by a newer one (`supersededBy`) are left out, and so are Water and Roads notices (#139,
-    `LATEST_SKIP_TYPES` in `home.js`), urgent ones included: they stay in the alert bar and on Notices. What drops off the end is still on
-    Articles or Notices. Cards are of equal height: the headline (2 lines at most) on the left, and on the right the
-    published or updated time. Under it, an article shows its like and comment counts; a notice shows its type pill
-    and no counts (notices have no likes or comments yet). The whole card opens the story. The heart likes an article
-    without opening it.
-  - **Right now**, a side column at 1024px and up:
-    - the weather, left out when the reading is over 3 hours old;
-    - weather watches and statements;
-    - up to 3 notices, the most recent first, then All notices.
-    - With nothing to show, it says "Nothing right now."
+- **Home** (#191): blocks in one order for everyone, from `BLOCKS` in `public/views/home.js`. On a phone, top to bottom:
   - **The alert bar** under the header holds weather warnings, then urgent notices from the last week, the most urgent
-    first. Any beyond the first fold behind "+N more". Right now never repeats a notice the bar holds, folded or not.
-  - **Below 1024px** (#141): no tabs. Home is the alert bar, Developing and Latest; Right now isn't shown. Its
-    contents are elsewhere: weather in the header, watches and notices on Notices, urgent items in the alert
-    bar.
-  - **Below 760px:** Developing becomes a sideways swipe row, and the next card peeks in.
+    first. Any beyond the first fold behind "+N more".
+  - **Right now**: the weather (left out when the reading is over 3 hours old), weather watches and statements, then up
+    to 3 current notices, the most recent first, and All notices. Current means the Notices page's own test: from the last
+    7 days, not resolved or replaced. It never repeats a notice the bar holds. Only the newest power outage notice shows,
+    and none of our weather notices, because Environment Canada's own warnings and watches are already there.
+  - **Developing**: every developing story as a pinned card with its live people count, the most recently updated first.
+    Below 760px it's a sideways swipe row, and the next card peeks in.
+  - **Today in Halifax**: the next three library events: those still to start, then those under way, then all-day ones.
+    With none left today it's "Coming up", with each event's day. It says the events are the libraries' only, and it's
+    hidden when there are none to show.
+  - **Latest**: up to 8 settled articles, the most recently changed first (the latest of published, developing since and
+    last update), each with its like and comment counts, then All articles. The whole card opens the story; the heart
+    likes it without opening it. Notices aren't in it.
+  - **You're caught up**: the end, with links to the other sections.
+  - **At 1024px and up**, Right now and Today in Halifax sit in a side column.
+  - Home opens as a whole, waiting at most 0.8 seconds after the stories for the weather, alerts and events.
 - **Transit** (`#transit`, or `#transit-<route>`): a live map of every bus and ferry (MapLibre, OpenFreeMap tiles),
   updated every 15 seconds. Pick a route to see only it and its line; tap a vehicle for its headsign, next stop, speed,
   seats and the route's service alerts.
@@ -258,6 +255,6 @@ See [OPERATING-MODEL.md](OPERATING-MODEL.md) for what each one does. Debt and ga
 - **r/halifax returns HTTP 429** to the Worker (Reddit rate-limits Cloudflare's addresses), so the Reddit signal is
   usually missing. The journalist reports it and carries on.
 - **The library's events feed refuses requests from Cloudflare** (HTTP 403), so GitHub Actions fetches it (TECH-DEBT
-  **E1**). If that workflow stops, the Events tab keeps its last list and the cron warns after 26 hours.
+  **E1**). If that workflow stops, the Events tab and Home keep their last list and the cron warns after 26 hours.
 - **A new Transit schedule needs a merge.** The job builds it on a branch and opens an issue, but someone has to open the pull request and merge it on or after the start date. Until then buses show without names or lines once the old schedule ends.
 - Cron expressions are in UTC, so routines run an hour later in Halifax local time from November to March.

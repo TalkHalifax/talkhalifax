@@ -160,13 +160,20 @@ function railWatches() {
   return `<h3>Weather watches and statements</h3><div class="feed">${rows}</div>`;
 }
 
+/** The live condition one of our notices restates, by its id: Environment Canada's weather, or Nova Scotia Power's count of
+ *  customers without power. A new one comes out each day, so the one before can still read as current beside it. */
+const restates = id => /^weather-/.test(id) ? "weather" : /^ns-power-outages-/.test(id) ? "outages" : "";
+
 /** Current notices, by the Notices page's own test (allNotices' old), without repeating the alert bar (the editor's
  *  decision): every notice on the bar, folded behind "+N more" or not, is left out, and the latest of the rest show, up to
- *  RAIL_NOTICES (3). With none left it says so: "other" while the bar or the watches above show something current. */
+ *  RAIL_NOTICES (3). Each live condition is told once: the newest outage notice only, and no weather notice of ours once
+ *  Environment Canada's own list has loaded, since that's in the bar and the watches above. With none left it says so: "other" while the bar or the watches above show something current. */
 function railNotices() {
   if (!S.stories) return "";
   const onBar = new Set(urgentNotices().map(n => n.id)), current = new Set(allNotices().filter(n => !n.old).map(n => n.id));
-  const picked = S.stories.filter(n => n.kind === "notice" && current.has(n.id) && !onBar.has(n.id)).sort(byPublished).slice(0, RAIL_NOTICES);
+  const told = new Set([S.alerts ? "weather" : "", ...[...onBar].map(restates)]);
+  const once = n => { const r = restates(n.id); if (r && told.has(r)) return false; told.add(r); return true; };
+  const picked = S.stories.filter(n => n.kind === "notice" && current.has(n.id) && !onBar.has(n.id)).sort(byPublished).filter(once).slice(0, RAIL_NOTICES);
   const all = '<a class="more" href="#notices" data-go="notices">All notices</a>';
   if (!picked.length) return `<h3>Notices</h3><div class="msg">No ${barItems().length || watches().length ? "other " : ""}current notices.</div>${all}`;
   const rows = picked.map(n => `<a class="feed-row" href="#article-${esc(n.id)}" data-article="${esc(n.id)}"><span class="pill">${esc(noticeLabel(n))}</span><span class="tt">${esc(n.headline)}</span><time class="stamp"${dt(n.publishedAt)}>${esc(when(n.publishedAt))}</time></a>`).join("");
@@ -246,9 +253,10 @@ function nextEvents(events, { clock, shortDay }) {
 }
 const eventRow = ({ e, when }, { flags, linkTo }) => `<a class="feed-row event-row" href="${esc(linkTo(e.url))}" target="_blank" rel="noopener" data-keep="${esc(`event:${e.id} ${e.startLocal}`)}"><span class="when">${esc(when)}</span><span class="tt">${esc(e.title)}</span><span class="where">${e.place ? `<span>${esc(e.place)}</span>` : ""}${flags(e)}<span class="sr">Opens the library's site in a new tab</span></span></a>`;
 
-/** Would showing sec now push down something the reader can see? Not when Home or the page isn't on screen. */
+/** Would showing sec now push down something the reader can see, or will come back to? Not when Home isn't showing, or
+ *  when the page is out of sight and at its top. */
 function pushesWhatsSeen(sec) {
-  if (document.hidden || !sec.parentElement.offsetParent) return false;
+  if (!sec.parentElement.offsetParent || (document.hidden && window.scrollY <= 0)) return false;
   let next = sec.nextElementSibling;
   while (next && next.hidden) next = next.nextElementSibling;
   return !!next && next.getBoundingClientRect().top < window.innerHeight;
@@ -333,15 +341,14 @@ function place() {
 wide.addEventListener("change", place);
 
 /** Home opens once, as a whole: when stories, alerts, weather and events have each answered or failed, or HOLD after the
- *  first stories, whichever is sooner. Events count only when they were asked for before the stories came, so coming to
- *  Home from another page never waits for them. Until then it says Loading, so Right now never lands on top of stories someone has
+ *  first stories, whichever is sooner. Coming from another page that already had the stories, it opens at once. Until then it says Loading, so Right now never lands on top of stories someone has
  *  started reading. The alert bar doesn't wait. */
 const HOLD = 800;
 let opened = false, holdTimer = 0;
 function openHome() {
   const a = S.answered || {};
   if (!S.stories && !a.stories) return;
-  if (a.alerts && a.weather && a.events !== false) opened = true;
+  if (a.away || (a.alerts && a.weather && a.events !== false)) opened = true;
   else if (!holdTimer) holdTimer = setTimeout(() => { opened = true; if (S.current === "home") renderHome(); }, HOLD);
 }
 

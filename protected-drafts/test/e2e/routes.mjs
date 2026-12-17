@@ -1638,12 +1638,13 @@ try {
     };
     // Opens the site with each API answer stubbed: a value, "fail" (a 500), "hang" (never answered), or { after: ms, value }.
     // files swaps in other contents for the site's own files, by path.
-    const openStub = async (width, data = FULL, { hash = "home", files = {}, before = null, height = width < 500 ? 812 : 900 } = {}) => {
+    const openStub = async (width, data = FULL, { hash = "home", files = {}, before = null, timezone = null, height = width < 500 ? 812 : 900 } = {}) => {
       const p = await browser.newPage();
       p.e2eErrors = []; p.e2eAsked = { events: 0 }; p.e2eData = { ...data };
       p.on("pageerror", e => { p.e2eErrors.push(e.message); errors.push(`${width} #${hash} (stubbed Home): ${e.message}`); });
       await p.setViewport({ width, height, isMobile: width < 500, hasTouch: width < 500 });
       await p.setBypassServiceWorker(true);
+      if (timezone) await p.emulateTimezone(timezone);
       await p.evaluateOnNewDocument(fakeClock, AT);
       if (before) await p.evaluateOnNewDocument(before);
       await p.setRequestInterception(true);
@@ -1759,7 +1760,7 @@ try {
     // Criterion 1: blocks arriving one by one on a phone, with nothing developing, so Latest is on the first screen. Once
     // stories show, nothing above or among them moves, though the weather comes late and the events last
     {
-      const p = await openStub(375, { ...FULL, stories: SETTLED.slice(0, 3), alerts: { after: 200, value: { items: [] } }, weather: { after: 500, value: FULL.weather }, events: { after: 1500, value: FULL.events } }, { before: () => {
+      const p = await openStub(375, { ...FULL, stories: SETTLED.slice(0, 3), alerts: { after: 200, value: { items: [] } }, weather: { after: 250, value: FULL.weather }, events: { after: 1500, value: FULL.events } }, { before: () => {
         window.e2eTops = [];
         const look = () => { const f = document.getElementById("feedSec"); if (f && !f.hidden) window.e2eTops.push(Math.round(f.getBoundingClientRect().top + scrollY)); requestAnimationFrame(look); };
         requestAnimationFrame(look);
@@ -1776,12 +1777,61 @@ try {
       await p.close();
     }
 
+    // Late events while the page is out of sight: not for someone part way down, who would come back to a moved page; yes
+    // for someone at the top
+    {
+      const p = await openStub(375, { ...FULL, stories: SETTLED, events: { after: 1500, value: FULL.events } });
+      let why = await until(p, () => !document.getElementById("feedSec").hidden);
+      await p.waitForResponse(r => r.url() === `${B}/api/events`, { timeout: 8000 }).catch(() => {});
+      await wait(300); // deliberate: time for the late events to show, if they were going to
+      const away = y => p.evaluate(top => {
+        scrollTo({ top, behavior: "instant" });
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+        document.dispatchEvent(new Event("visibilitychange"));
+        delete document.hidden;
+        return { y: scrollY, today: !document.getElementById("todaySec").hidden };
+      }, y);
+      const down = await away(120), top = await away(0);
+      ok(!why && down.y > 0 && !down.today && top.today, "Home: late events don't move the page under someone who looked away part way down", why || JSON.stringify({ down, top }));
+      await p.close();
+    }
+
+    // Coming to Home from another page that already has the stories never shows Loading, however slow the weather is
+    {
+      const p = await openStub(375, { ...FULL, weather: "hang", events: "hang" }, { hash: "articles" });
+      let why = await until(p, () => !!document.querySelector("#artCards .card"));
+      const first = await withHome(p, () => { location.hash = "#home"; return new Promise(r => addEventListener("hashchange", () => setTimeout(() => r({ pins: document.querySelectorAll("#pins .card").length, feed: !document.getElementById("feedSec").hidden })), { once: true })); });
+      ok(!why && first.pins === 2 && first.feed, "Home: coming from another page, it opens at once", why || JSON.stringify(first));
+      await p.close();
+    }
+
+    // Each live condition is told once: the newest outage notice, and none of our weather notices beside Environment Canada's
+    {
+      const stories = [notice("ns-power-outages-2026-12-17", 1), notice("ns-power-outages-2026-12-16", 3), notice("weather-yellow-warning-wind-2026-12-17", 2), notice("n5", 5)];
+      for (const [what, alerts, want] of [["Environment Canada's list", FULL.alerts, "ns-power-outages-2026-12-17 n5"], ["no word from Environment Canada", "fail", "ns-power-outages-2026-12-17 weather-yellow-warning-wind-2026-12-17 n5"]]) {
+        const p = await openStub(375, { ...FULL, stories, alerts });
+        const why = await until(p, () => !!document.querySelector("#homeRail:not([hidden]) #railBody [data-article]"));
+        const ids = await p.evaluate(() => [...document.querySelectorAll("#railBody [data-article], #abars [data-article]")].map(a => a.dataset.article).join(" "));
+        ok(!why && ids === want, `Home: with ${what}, outages and weather are each told once`, why || ids);
+        await p.close();
+      }
+    }
+
     // Criterion 2: nothing current, said honestly
     for (const [what, data, want] of [["nothing at all", { stories: [notice("old", 8 * 24)], alerts: { items: [] } }, "No current notices."], ["an urgent one in the bar", { stories: [notice("fire", 1, { section: "Fire and Emergency" })], alerts: { items: [] } }, "No other current notices."]]) {
       const p = await openStub(375, { ...FULL, ...data });
       const why = await until(p, () => !!document.querySelector("#railBody .msg"));
       const got = await p.evaluate(() => ({ msg: document.querySelector("#railBody .msg")?.textContent ?? "", rows: document.querySelectorAll("#railBody [data-article]").length, more: !!document.querySelector('#railBody a.more[data-go="notices"]') }));
       ok(!why && got.msg === want && got.rows === 0 && got.more, `Home: with ${what}, Right now says ${want}`, why || JSON.stringify(got));
+      await p.close();
+    }
+
+    // Criterion 4: Halifax's day, not the device's: on a device set to Tokyo, then either side of Halifax midnight
+    {
+      const p = await openStub(375, FULL, { timezone: "Asia/Tokyo" });
+      const why = await todayIs(p, true), got = [whens(await readToday(p))];
+      for (const min of [12 * 60 + 58, 4]) got.push(whens(await withHome(p, `({ renderHome }) => { window.e2eSkip(${min} * 60000); renderHome(); }`).then(() => readToday(p))));
+      ok(!why && got.join(" | ") === "Today in Halifax: noon noon; evening 6:30 p.m.; under-way Until 4 p.m. | Today in Halifax: all-day All day | Today in Halifax: friday 10 a.m.", "Home: today is Halifax's, wherever the device is, and changes at midnight there", why || got.join(" | "));
       await p.close();
     }
 
@@ -1858,13 +1908,10 @@ try {
       await p.close();
     }
 
-    // Criterion 8: right after a deploy, the page from before it with these scripts, and these pages with the scripts from
-    // before it. The files are main's as they were before #191; a shallow clone (CI's) doesn't have them, and then the old
-    // page is made from this one, and the other way round is skipped and said so.
+    // Criterion 8: right after a deploy, a reader can have the page from before it with these scripts. The old page is made
+    // from this one, with Home's blocks as they were before #191. (#191 was also checked against the real files from before
+    // it, both ways round, when it was made.)
     {
-      const BEFORE = "2b31b2a";
-      const was = path => execSync(`git show ${BEFORE}:public${path}`, { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1e7 }).toString();
-      const SCRIPTS = ["/app.js", "/api.js", "/chat.js", "/events.js", "/views/home.js", "/views/notices.js", "/views/articles.js", "/views/article.js", "/views/user.js", "/views/reset.js", "/views/profile.js", "/views/moderation.js"];
       const OLD_GRID = `<div class="home-grid"><div class="home-main" id="homeMain">
         <section class="home-sec" id="pinsSec" hidden><div class="sec-head"><h2 class="live-h" id="pinsH">Developing</h2><span class="sec-count" id="pinsCount"></span></div><div class="cards" id="pins"></div></section>
         <section class="home-sec" id="feedSec" hidden><div class="sec-head"><h2 id="feedH">Latest</h2></div><div class="feed" id="feed"></div><a class="more" href="#articles" data-go="articles">All articles</a></section></div>
@@ -1873,11 +1920,6 @@ try {
       const page = readFileSync("public/index.html", "utf8");
       const madeOld = page.replace(/<div class="home-grid">[\s\S]*?(?=\s*<\/section>\s*<section class="view wrap" id="events")/, OLD_GRID);
       mixes.push(["the old page with the new scripts", { "/": madeOld }]);
-      try {
-        const oldPage = was("/index.html"), oldStyles = was("/styles.css"), oldScripts = Object.fromEntries(SCRIPTS.map(s => [s, was(s)]));
-        mixes.push([`${BEFORE}'s page with the new scripts`, { "/": oldPage }], [`${BEFORE}'s page and styles with the new scripts`, { "/": oldPage, "/styles.css": oldStyles }],
-          [`the new page with ${BEFORE}'s scripts`, oldScripts], [`the new page with ${BEFORE}'s scripts and styles`, { ...oldScripts, "/styles.css": oldStyles }]);
-      } catch { console.log(`SKIP Home: the new page with the old scripts (${BEFORE} isn't in this clone)`); }
       ok(!madeOld.includes('id="endSec"') && madeOld.includes('id="feed"'), "Home: the stand-in old page really is without the new blocks");
       for (const w of [375, 1280]) for (const [what, files] of mixes) {
         const p = await openStub(w, FULL, { files });

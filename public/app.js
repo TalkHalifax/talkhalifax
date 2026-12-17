@@ -398,6 +398,7 @@ async function loadStories() {
   try { S.stories = (await getJSON("/api/stories")).stories; S.offline = false; }
   catch (e) { S.offline = !S.stories; }
   S.answered.stories = true;
+  S.answered.away ??= S.current !== "home"; // the first answer came while another page showed: Home has nothing to wait for
   renderUrgentMark();
   if (S.current === "home") renderHome(); else if (S.current === "articles") renderArticles(); else if (S.current === "notices") renderNotices();
 }
