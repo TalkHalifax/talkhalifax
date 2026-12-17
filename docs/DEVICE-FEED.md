@@ -21,8 +21,8 @@ Canada's warnings, current notices and the next library events. It's public and 
 | Part | What it holds |
 |---|---|
 | `weather` | The current conditions. `icon` is `clear`, `partly`, `cloud`, `rain`, `snow`, `storm` or `fog`; treat anything else as `cloud` |
-| `warnings` | Every Environment Canada warning, then watches, then statements. `until` is null when it gives no end |
-| `notices` | Up to 8 current notices. Urgent ones come first, then the newest. `status` can be empty |
+| `warnings` | Environment Canada's warnings, then watches, then statements, at most 20. `until` is null when it gives no end. One whose `until` has passed may have ended or been extended |
+| `notices` | Up to 8 current notices, each group newest first: urgent ones, then weather notices the warnings list doesn't cover, then the rest. With more than 8 urgent ones, the newest 8. `status` can be empty |
 | `events` | The next 8 library events: today's still to start, then those under way, then today's all-day ones, then later days. They come from Halifax Public Libraries only |
 | `updatedAt` | When each source was last refreshed, or null when that isn't known. For `notices` it's when the list was read |
 
@@ -31,7 +31,8 @@ Canada's warnings, current notices and the next library events. It's public and 
 1. **`null` and `[]` mean different things.** `null` means we don't know: the source failed, or what we have is too old to
    trust. `[]` means there are none. Never show `null` as "no warnings".
 2. **Say when something is old.** Use `updatedAt`, and `generatedAt` if the device has been offline.
-3. **Text is text.** Draw it as plain text, never as HTML or any other markup. It isn't shortened, so wrap or cut it to fit.
+3. **Text is text.** Draw it as plain text, never as HTML or any other markup. Each is at most 300 characters, and a longer one ends in "…",
+   so wrap or cut it to fit.
 4. **Don't reword a status.** "Scheduled time over" means the planned time has passed. It doesn't mean the work is finished.
 5. **Ignore fields you don't know.** New ones can appear.
 
@@ -43,11 +44,13 @@ or the day after.
 
 ## How often to ask
 
-Every 5 minutes is plenty. Answers are kept for a minute at Cloudflare and can be kept for a minute by the device, so a
-change can take about two minutes to arrive.
+Every 5 minutes is plenty. Answers are kept for a minute at Cloudflare and can be kept for a minute by the device (15
+seconds when a part is missing), so a change can take about two minutes to arrive, plus the time until the device next asks.
+Use `talkhalifax.ca`, not any other address.
 
 Each answer has an `ETag`. Send it back as `If-None-Match`, and if nothing has changed the reply is `304` with no body, and
-what you have is still right. Only `GET` and `HEAD` are allowed. Any web page may read it.
+what you have is still right. Only `GET` and `HEAD` are allowed. Any web page may read it, with a plain `fetch`: the browser
+handles the `ETag` itself, and setting `If-None-Match` from a page is refused.
 
 ## Changes
 
@@ -56,6 +59,9 @@ device becomes `/api/device/v2`, with version 1 kept running beside it.
 
 ## Privacy
 
-The feed holds nothing about any reader, sets no cookie and doesn't record who asked. Cloudflare's request logs do record
-each request, with the home's IP address and approximate location, as they do for the site. Whoever sells or gives out a
-device has to tell its owner that.
+The feed holds nothing about any reader, sets no cookie and records nothing itself. Cloudflare's request logs do record each
+request, with the home's IP address, its approximate location and the type of device, for up to 7 days, as they do for the
+site. A device asks even when nobody is looking, so the pattern can show when a home's power or internet was off.
+
+Whoever sells or gives out a device has to tell its owner this, and how to turn it off. Don't put a serial number, a name or
+any other household detail in the address or the `User-Agent`.

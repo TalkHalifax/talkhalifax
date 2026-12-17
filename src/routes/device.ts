@@ -7,7 +7,7 @@
 // - Times are ISO 8601 to the second with Halifax's own offset at that moment. An all-day event (allDay: true) has plain
 //   dates (YYYY-MM-DD) instead, as the library gives them: it doesn't say whether endsAt is the last day or the one after.
 // - Text is plain and NOT HTML-escaped. Draw it as text, never as markup. Each is at most 300 characters (UTF-16 units),
-//   and a longer one is cut, at a word where possible, and ends in "…".
+//   and a longer one is cut, at a word where possible, and ends in "…". Control characters become spaces.
 // - At most 20 warnings: warnings, then watches, then statements, each newest first. One whose until has passed stays while
 //   Environment Canada lists it: it may have ended, or been extended.
 // - At most 8 notices: urgent ones, then weather notices the warnings list doesn't cover, then the rest, each newest first.
@@ -56,9 +56,9 @@ const timeOrNull = (v: unknown) => { const t = ms(v); return Number.isNaN(t) ? n
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 /** toWellFormed, which replaces half characters. The cast is because it's newer than the TypeScript library we build with. */
 const wellFormed = (s: string) => (s as string & { toWellFormed(): string }).toWellFormed();
-/** A stored string as a screen gets it: at most MAX_TEXT long. */
+/** A stored string as a screen gets it: at most MAX_TEXT long, with line breaks and other control characters as spaces. */
 export function text(v: unknown): string {
-  const s = str(v);
+  const s = str(v).replace(/[\u0000-\u001f\u007f]+/g, " ");
   if (s.length <= MAX_TEXT) return wellFormed(s);
   const head = s.slice(0, MAX_TEXT); // one more than fits beside the "…", so a space there means the last word is whole
   const space = head.search(/\s\S*$/);

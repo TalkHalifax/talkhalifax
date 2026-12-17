@@ -167,10 +167,14 @@ describe("the size, whatever a source sends", () => {
   it("stays under 40 KB with titles of 500 KB and 500 warnings", async () => {
     expect(await sizeWith("x", 500_000)).toBeLessThan(40_000);
   });
-  it("is at most about 120 KB, when every character is one JSON writes as six", async () => {
-    const worst = await sizeWith("\u0001", 1000);
-    expect(worst).toBeGreaterThan(100_000);
-    expect(worst).toBeLessThan(120_000);
+  it("is at most about 62 KB, when every character takes three bytes", async () => {
+    const worst = await sizeWith("漢", 1000);
+    expect(worst).toBeGreaterThan(50_000);
+    expect(worst).toBeLessThan(70_000);
+  });
+  it("turns control characters, which JSON writes as six, into spaces", async () => {
+    expect(await sizeWith("\u0001", 1000)).toBeLessThan(40_000);
+    expect(text("One\r\nline\tand\u0000more")).toBe("One line and more");
   });
 });
 
