@@ -38,7 +38,8 @@ const S = {
   me: null, meKnown: false, providers: {}, stories: null, full: {}, weather: null, alerts: null, offline: false,
   sort: "active", current: "home", article: null, user: null, userFrom: null, users: {},
   events: null, // the library's events, for Home
-  answered: {}, // which of stories, alerts and weather have answered or failed at least once: Home waits briefly for them
+  answered: {}, // which of stories, alerts, weather and events have answered or failed at least once (events is false
+  // while the first request is out, and missing if Home hasn't asked): Home waits briefly for them
 };
 const reported = new Set(); // messages and comments this person has reported
 
@@ -412,12 +413,13 @@ const EVENTS_EVERY = 10 * 60000;
 let eventsAsked = 0, eventsMissed = false; // missed: the last try failed, or was made offline and got a saved copy
 async function loadEvents(asked = false) {
   if (!asked && Date.now() - eventsAsked < EVENTS_EVERY) return;
-  eventsAsked = Date.now(); eventsMissed = !navigator.onLine;
+  eventsAsked = Date.now(); eventsMissed = !navigator.onLine; S.answered.events ??= false;
   try {
     const [d] = await Promise.all([getJSON("/api/events"), lazy("/events.js")]);
     S.events = Array.isArray(d.events) ? d.events : [];
     if (asked) S.eventsNow = true; // the reader asked for what's new, so Home shows it wherever they are on the page
-  } catch (e) { eventsMissed = true; return; }
+  } catch (e) { eventsMissed = true; }
+  S.answered.events = true;
   if (S.current === "home") renderHome();
 }
 async function loadMe() {

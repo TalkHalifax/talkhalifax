@@ -254,8 +254,8 @@ function pushesWhatsSeen(sec) {
   return !!next && next.getBoundingClientRect().top < window.innerHeight;
 }
 
-/** The library's events, hidden while there are none to show: none listed, not loaded yet, or the request failed. Nothing
- *  waits for them, so they can come after Latest is on the page: they then show only where nothing in view moves, or the
+/** The library's events, hidden while there are none to show: none listed, not loaded yet, or the request failed. Home
+ *  waits for them only briefly (HOLD), so they can come after Latest is on the page: they then show only where nothing in view moves, or the
  *  next time Home is opened, unless the reader asked for them (pull to refresh). */
 function drawToday() {
   const sec = $("#todaySec"), box = $("#today"), E = window.THEvents; // from events.js, which loads with the events
@@ -332,15 +332,16 @@ function place() {
 }
 wide.addEventListener("change", place);
 
-/** Home opens once, as a whole: when stories, alerts and weather have each answered or failed, or HOLD after the first
- *  stories, whichever is sooner. Until then it says Loading, so Right now never lands on top of stories someone has
- *  started reading. The alert bar doesn't wait, and nothing waits for the events. */
+/** Home opens once, as a whole: when stories, alerts, weather and events have each answered or failed, or HOLD after the
+ *  first stories, whichever is sooner. Events count only when they were asked for before the stories came, so coming to
+ *  Home from another page never waits for them. Until then it says Loading, so Right now never lands on top of stories someone has
+ *  started reading. The alert bar doesn't wait. */
 const HOLD = 800;
 let opened = false, holdTimer = 0;
 function openHome() {
   const a = S.answered || {};
   if (!S.stories && !a.stories) return;
-  if (a.alerts && a.weather) opened = true;
+  if (a.alerts && a.weather && a.events !== false) opened = true;
   else if (!holdTimer) holdTimer = setTimeout(() => { opened = true; if (S.current === "home") renderHome(); }, HOLD);
 }
 
