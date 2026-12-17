@@ -2338,6 +2338,22 @@ try {
     ok(r.status === 405, "api: GET /api/events/ingest (today: 405, as is a wrong method on /api/stories/:id/like)", http(r));
     r = await api("POST", "/api/events/ingest", { json: {} });
     ok(r.status === 401, "api: /api/events/ingest without its token is 401", http(r));
+    // #192: the device feed. Every documented key and no other, at every level; events are null because this run has none
+    {
+      const get = (method, headers = {}) => fetch(`${B}/api/device/v1`, { method, headers });
+      const keys = o => Object.keys(o ?? {}).join(" ");
+      const first = await get("GET"), tag = first.headers.get("etag") ?? "", d = await first.json().catch(() => null);
+      ok(first.status === 200 && first.headers.get("access-control-allow-origin") === "*" && first.headers.get("access-control-expose-headers") === "etag" && first.headers.get("cache-control") === "public, max-age=15" && !first.headers.get("set-cookie"), "api: /api/device/v1 answers, for any page, cacheable for 15 seconds since a part (events) is missing", `${http(first)} ${first.headers.get("cache-control")}`);
+      ok(d?.v === 1 && keys(d) === "v generatedAt weather warnings notices events updatedAt" && keys(d.updatedAt) === "weather warnings notices events"
+        && keys(d.weather) === "tempC feelsLikeC condition icon night observedAt"
+        && d.warnings?.length === 2 && d.warnings.every(w => keys(w) === "kind title until")
+        && d.notices?.length > 0 && d.notices.length <= 8 && d.notices.every(n => keys(n) === "id section status headline urgent publishedAt startsAt endsAt"), "api: /api/device/v1 has exactly the documented keys", JSON.stringify(d));
+      ok(d?.events === null && d.updatedAt?.events === null && d.notices?.[0]?.id === "hw-e2e-boil" && d.notices[0].urgent === true && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d-0[34]:00$/.test(d.generatedAt), "api: the device feed says null for events it never had, puts the urgent notice first, and uses Halifax time", JSON.stringify([d?.events, d?.notices?.[0], d?.generatedAt]));
+      const again = await get("GET", { "if-none-match": `"other", ${tag}` });
+      ok(/^W\/"[0-9a-f]+"$/.test(tag) && again.status === 304 && await again.text() === "" && again.headers.get("etag") === tag, "api: the device feed revalidates with an empty 304", `${http(again)} ${tag}`);
+      const post = await get("POST");
+      ok(post.status === 405 && post.headers.get("allow") === "GET, HEAD", "api: the device feed refuses POST, and says what it allows", http(post));
+    }
     r = await api("GET", "/api/push");
     ok(r.status === 200 && typeof r.body?.enabled === "boolean" && r.body?.kinds?.length === 6, "api: /api/push gives its switch and six kinds", http(r));
     r = await api("POST", "/api/push/subscribe", { json: {}, origin: null });
