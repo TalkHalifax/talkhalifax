@@ -56,9 +56,10 @@ const timeOrNull = (v: unknown) => { const t = ms(v); return Number.isNaN(t) ? n
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 /** toWellFormed, which replaces half characters. The cast is because it's newer than the TypeScript library we build with. */
 const wellFormed = (s: string) => (s as string & { toWellFormed(): string }).toWellFormed();
-/** A stored string as a screen gets it: at most MAX_TEXT long, with line breaks and other control characters as spaces. */
+/** A stored string as a screen gets it: at most MAX_TEXT long, with line breaks and other control characters as spaces,
+ *  and without the marks that turn text direction round. */
 export function text(v: unknown): string {
-  const s = str(v).replace(/[\u0000-\u001f\u007f]+/g, " ");
+  const s = str(v).replace(/[\u202a-\u202e\u2066-\u2069]/g, "").replace(/[\u0000-\u001f\u007f]+/g, " ");
   if (s.length <= MAX_TEXT) return wellFormed(s);
   const head = s.slice(0, MAX_TEXT); // one more than fits beside the "…", so a space there means the last word is whole
   const space = head.search(/\s\S*$/);
@@ -94,20 +95,21 @@ function warningsNow(body: any, refreshed: number, now: number): Warning[] | nul
 // need. That file runs only in a browser, and isUrgent in src/stories.ts is wider on purpose (it decides what may have an
 // end time: every outage and weather notice, and any Halifax Water "emergency"). device.test.ts runs both over many
 // headlines, so a change to one without the other fails. One difference is deliberate: a notice whose status says Restored
-// or Completed is over here, while the site still lists it. Only the status: "Power restored to some" in a headline isn't over.
+// or Completed is over here, while the site still lists it. Only the status ("Power restored to some" in a headline isn't
+// over), and never for an urgent one: "Evacuation completed" means people are out, not that it's safe.
 const RESOLVED = /\b(lifted|final update|resolved|reopened|located|cancell?ed|ended|over)\b/i;
 const DONE_STATUS = /\b(restored|completed)\b/i;
-export const saysOver = (status: string, headline: string) => RESOLVED.test(status) || RESOLVED.test(headline) || DONE_STATUS.test(status);
+export const saysOver = (status: string, headline: string, urgent: boolean) => RESOLVED.test(status) || RESOLVED.test(headline) || (!urgent && DONE_STATUS.test(status));
 export function onAlertBar(section: string, headline: string): boolean {
   if (/boil[- ]water|missing|evacuat|shelter in place/i.test(headline)) return true;
   return section.toLowerCase() !== "halifax water" && (/fire|emergenc/i.test(section) || /\b(fire|evacuat|emergency|hazmat)/i.test(headline));
 }
 
-interface NoticeRow { id: string; section: string; status_label: string; headline: string; published_at: string; starts_at: string | null; ends_at: string | null; superseded_by: string | null }
+interface NoticeRow { id: string; section: string; status_label: string; headline: string; published_at: string; developing_since: string | null; starts_at: string | null; ends_at: string | null; superseded_by: string | null }
 // The stories_published index gives both the range and the order, so this walks the last eight days' stories newest first
 // and no others, with no sort. The extra day is because published_at is compared as text and may carry an offset; the
 // exact week is checked below. 200 is as many stories as the site itself loads, so no urgent notice there is missed here.
-const NOTICES_SQL = `SELECT id, section, status_label, headline, published_at, starts_at, ends_at, superseded_by FROM stories
+const NOTICES_SQL = `SELECT id, section, status_label, headline, published_at, developing_since, starts_at, ends_at, superseded_by FROM stories
   WHERE published_at >= ? AND kind = 'notice' AND stage = 'developing' ORDER BY published_at DESC LIMIT 200`;
 
 const OUTAGES = /^ns-power-outages-/, WEATHER = /^weather-/;
@@ -116,13 +118,15 @@ const OUTAGES = /^ns-power-outages-/, WEATHER = /^weather-/;
 function noticesNow(rows: NoticeRow[], listed: number | null, now: number): Notice[] {
   const week = rows.map(r => ({ ...r, at: ms(r.published_at), status: labelNow(r.status_label, r.starts_at, r.ends_at, now) }))
     .filter(n => now - n.at <= WEEK).sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
-  const current = week.filter(n => !n.superseded_by && !saysOver(n.status, n.headline) && !(now >= ms(n.ends_at)))
-    .map(n => ({ ...n, urgent: onAlertBar(n.section, n.headline), weather: WEATHER.test(n.id) }));
+  const current = week.map(n => ({ ...n, urgent: onAlertBar(n.section, n.headline), weather: WEATHER.test(n.id) }))
+    .filter(n => !n.superseded_by && !saysOver(n.status, n.headline, n.urgent) && !(now >= ms(n.ends_at)));
   // Nothing is told twice, but an urgent notice always stays. Each day's outage notice replaces the last, so once the newest
-  // is over an older one isn't news again. The warnings list covers weather notices, except one published since it was
-  // refreshed; with no list, the newest still in effect stands in for it.
-  const outages = week.find(n => OUTAGES.test(n.id))?.id, weather = current.find(n => n.weather);
-  const told = (n: (typeof current)[number]) => (n.weather ? (listed === null ? n === weather : n.at > listed) : !OUTAGES.test(n.id) || n.id === outages);
+  // is over an older one isn't news again. The warnings list covers weather notices, except one we posted since it was
+  // refreshed; with no list, every one still in effect stays, since each can be a warning of its own. published_at is when
+  // Environment Canada issued it, so developing_since, when we posted it, is what counts.
+  const outages = week.find(n => OUTAGES.test(n.id))?.id;
+  const posted = (n: (typeof current)[number]) => Math.max(n.at, ms(n.developing_since) || 0);
+  const told = (n: (typeof current)[number]) => (n.weather ? listed === null || posted(n) > listed : !OUTAGES.test(n.id) || n.id === outages);
   // Weather notices the list doesn't cover come straight after the urgent ones, so newer notices can't push them out
   const rank = (n: (typeof current)[number]) => (n.urgent ? 0 : n.weather ? 1 : 2);
   return current.filter(n => n.urgent || told(n))

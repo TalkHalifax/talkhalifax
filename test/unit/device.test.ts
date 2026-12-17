@@ -175,6 +175,7 @@ describe("the size, whatever a source sends", () => {
   it("turns control characters, which JSON writes as six, into spaces", async () => {
     expect(await sizeWith("\u0001", 1000)).toBeLessThan(40_000);
     expect(text("One\r\nline\tand\u0000more")).toBe("One line and more");
+    expect(text("Road \u202eclosed\u2069")).toBe("Road closed");
   });
 });
 
@@ -328,9 +329,14 @@ describe("which notices", () => {
   });
   it("go once their status says Restored or Completed, but not for those words in a headline", async () => {
     await notice("restored", { status_label: "Restored" });
-    await notice("completed", { status_label: "Completed early", headline: "Evacuation of two streets" });
+    await notice("completed", { status_label: "Completed early" });
     await notice("partly", { headline: "Power restored to some of Bedford" });
     expect(await ids()).toEqual(["partly"]);
+  });
+  it("stay when they're urgent and the status says Restored or Completed, which needn't mean it's safe", async () => {
+    await notice("evac", { status_label: "Evacuation completed", headline: "Evacuation of two streets" });
+    await notice("boil", { status_label: "Water restored", headline: "Boil-water advisory for Bedford", published_at: utc(NOW - 2 * HOUR) });
+    expect(await ids()).toEqual(["evac", "boil"]);
   });
   it("carry the label readers see now", async () => {
     await notice("n", { status_label: "Upcoming", starts_at: utc(NOW), ends_at: utc(NOW + HOUR) });
@@ -382,7 +388,10 @@ describe("nothing is told twice", () => {
     const n = (await feed()).notices!;
     expect(n.map(x => x.id)).toEqual(["weather-since", "road0", "road1", "road2", "road3", "road4", "road5", "road6"]);
     expect(n[0].urgent).toBe(false);
-    // The next refresh covers it
+    // Issued before the refresh but posted after it: the list can't be relied on to have it
+    await notice("weather-late", { published_at: utc(NOW - 22 * MIN), developing_since: utc(NOW - 10 * MIN) });
+    expect((await ids()).slice(0, 2)).toEqual(["weather-since", "weather-late"]);
+    // The next refresh covers both
     await store("alerts", { items: [] }, NOW - 5 * MIN);
     expect((await ids())[0]).toBe("road0");
   });
@@ -400,13 +409,14 @@ describe("nothing is told twice", () => {
     await store("alerts", { items: [] });
     expect(await ids()).toEqual(["road"]);
   });
-  it("keeps the newest weather notice still in effect when the warnings list isn't known", async () => {
+  it("keeps every weather notice still in effect when the warnings list isn't known", async () => {
     await notice("weather-rain-2026-12-15", { published_at: utc(NOW - 2 * DAY) });
     await notice("weather-snow-2026-12-16", { published_at: utc(NOW - DAY) });
     await notice("weather-wind-2026-12-17", { status_label: "Ended" });
-    expect(await ids()).toEqual(["weather-snow-2026-12-16"]);
+    const want = ["weather-snow-2026-12-16", "weather-rain-2026-12-15"];
+    expect(await ids()).toEqual(want);
     await store("alerts", { items: [] }, NOW - 4 * HOUR);
-    expect(await ids()).toEqual(["weather-snow-2026-12-16"]);
+    expect(await ids()).toEqual(want);
   });
 });
 
@@ -418,15 +428,15 @@ describe("urgent and over, the same as the site's alert bar", () => {
     "Overnight parking ban in effect", "Snow clearing on Main Street", "Water main work on Quinpool Road", "Ferry cancelled", "Ferry canceled", "Lane closure on Robie Street", "Bridge reopened", "Overnight work", "Work is over",
     "Robie Street closure ended", "Homicide arrest, suspect charged", "9,884 customers without power", "Wind warning in effect", "City offices closed", "Final update: road flooding", "Resolved: outage", "Power restored to some of Bedford", "Paving completed on one street", ""];
   const LABELS = ["", "Ongoing", "Upcoming", "Scheduled", "Scheduled time over", "Lifted", "Final update", "Resolved", "Reopened", "Located", "Cancelled", "Canceled", "Ended", "Restored", "Completed", "Update"];
-  // The one deliberate difference: these statuses are over here, while the site still lists the notice
+  // The one deliberate difference: these statuses are over here unless it's urgent, while the site still lists the notice
   const STRICTER = ["Restored", "Completed"];
   it("agrees with notices.js on every mix of section, headline and label, but for the statuses Restored and Completed", () => {
     const seen = new Set<string>();
     for (const section of SECTIONS) for (const headline of HEADLINES) for (const statusLabel of LABELS) {
       const n = { section, headline, statusLabel }, site = noticeSeverity(n, noticeType(n));
-      const over = saysOver(statusLabel, headline), urgent = onAlertBar(section, headline);
+      const urgent = onAlertBar(section, headline), over = saysOver(statusLabel, headline, urgent);
       const what = JSON.stringify(n);
-      expect(over, what).toBe(site === "resolved" || STRICTER.includes(statusLabel));
+      expect(over, what).toBe(site === "resolved" || (site !== "urgent" && STRICTER.includes(statusLabel)));
       if (site !== "resolved") expect(urgent, what).toBe(site === "urgent");
       seen.add(`${site} ${urgent}`);
     }

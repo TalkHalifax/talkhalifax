@@ -2,7 +2,7 @@
 
 `GET https://talkhalifax.ca/api/device/v1` gives a small screen everything it needs in one answer: the weather, Environment
 Canada's warnings, current notices and the next library events. It's public and read-only, needs no sign-in, and is usually
-2 to 4 KB. It was made for small home screens (#192). The code is `src/routes/device.ts`.
+2 to 4 KB. With badly broken source data it could reach about 62 KB. It was made for small home screens (#192). The code is `src/routes/device.ts`.
 
 ## What's in it
 
@@ -35,6 +35,8 @@ Canada's warnings, current notices and the next library events. It's public and 
    so wrap or cut it to fit.
 4. **Don't reword a status.** "Scheduled time over" means the planned time has passed. It doesn't mean the work is finished.
 5. **Ignore fields you don't know.** New ones can appear.
+6. **Keep your last good answer.** If a new one is too big for the device or can't be read, go on showing the last, with its
+   age.
 
 ## Times
 
@@ -61,7 +63,7 @@ device becomes `/api/device/v2`, with version 1 kept running beside it.
 
 The feed holds nothing about any reader, sets no cookie and records nothing itself. Cloudflare's request logs do record each
 request, with the home's IP address, its approximate location and the type of device, for up to 7 days, as they do for the
-site. A device asks even when nobody is looking, so the pattern can show when a home's power or internet was off.
+site. TalkHalifax's editor can read those logs, and so can tools the editor gives access to the Cloudflare account. A device asks even when nobody is looking, so the pattern can show when a home's power or internet was off.
 
 Whoever sells or gives out a device has to tell its owner this, and how to turn it off. Don't put a serial number, a name or
 any other household detail in the address or the `User-Agent`.
