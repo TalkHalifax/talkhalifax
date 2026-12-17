@@ -2,7 +2,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../../src/env";
 import worker from "../../src/index";
-import { CACHE_KEY, type DeviceFeed, deviceFeed, feedTag, halifaxIso, onAlertBar, saysOver } from "../../src/routes/device";
+import { CACHE_KEY, type DeviceFeed, deviceFeed, feedTag, halifaxIso, onAlertBar, saysOver, text } from "../../src/routes/device";
 import { env, DAY, HOUR } from "./helpers";
 
 // The site's own rules, run from its source: importing the files would start the whole page (app.js), which needs a browser.
@@ -103,8 +103,8 @@ describe("the shape", () => {
       updatedAt: { weather: "2026-12-17T13:05:00-04:00", warnings: "2026-12-17T13:05:00-04:00", notices: "2026-12-17T13:10:00-04:00", events: "2026-12-17T13:05:00-04:00" },
     });
   });
-  it("gives text whole and unescaped", async () => {
-    const odd = `<b>Fish & "chips"</b> 'é' 🐟 ${"long ".repeat(60)}end`;
+  it("gives text unescaped, and whole up to 300 characters", async () => {
+    const start = `<b>Fish & "chips"</b> 'é' 🐟 `, odd = start + "x".repeat(300 - start.length);
     await store("alerts", { items: [alert("Watch", odd)] });
     await store("weather", { ...WEATHER, condition: odd });
     await storeEvents([event(odd, `${TODAY}T14:00`, "", { place: odd })]);
@@ -120,6 +120,57 @@ describe("the shape", () => {
     const f = await feed();
     expect([f.notices!.length, f.events!.length]).toEqual([8, 8]);
     expect(new TextEncoder().encode(JSON.stringify(f)).length).toBeLessThan(8192);
+  });
+});
+
+describe("long text", () => {
+  it("is cut at a word, ending in …, at 300 characters or under", () => {
+    expect(text("x".repeat(300))).toBe("x".repeat(300));
+    expect(text("abcd ".repeat(100))).toBe(`${"abcd ".repeat(59)}abcd…`); // 299 letters and spaces, then the …
+    expect(text(`${"x".repeat(200)} ${"y".repeat(200)}`)).toBe(`${"x".repeat(200)}…`);
+    expect(text(`${"x".repeat(299)} more`)).toBe(`${"x".repeat(299)}…`);
+  });
+  it("is cut inside a word when there's no space, or only one near the start", () => {
+    expect(text("x".repeat(301))).toBe(`${"x".repeat(299)}…`);
+    expect(text(`a ${"x".repeat(400)}`)).toBe(`a ${"x".repeat(297)}…`);
+  });
+  it("never splits a character made of two units, and replaces a half one", () => {
+    expect(text("🐟".repeat(200))).toBe(`${"🐟".repeat(149)}…`);
+    expect(text(`x${"🐟".repeat(200)}`)).toBe(`x${"🐟".repeat(149)}…`);
+    expect(text("a\uD83Db")).toBe("a�b");
+    expect(text(`\uDC1F${"x".repeat(400)}`)).toBe(`�${"x".repeat(298)}…`);
+  });
+  it("is judged whole: an urgent or ended word past the cut still counts", async () => {
+    const long = "x ".repeat(200);
+    await notice("urgent", { headline: `${long}evacuation` });
+    await notice("over", { headline: `${long}reopened` });
+    const n = (await feed()).notices!;
+    expect(n.map(x => [x.id, x.urgent])).toEqual([["urgent", true]]);
+    expect(n[0].headline).toHaveLength(300);
+  });
+});
+
+describe("the size, whatever a source sends", () => {
+  /** 500 warnings, and every text over 300 characters, the first of each list `length` long (a database row holds 2 MB, so
+   *  they can't all be). Through the whole Worker; gives the answer's size in bytes. */
+  async function sizeWith(unit: string, length: number) {
+    const long = (i = 0) => unit.repeat(i ? 400 : length);
+    await store("weather", { ...WEATHER, condition: long(), icon: long() });
+    await store("alerts", { items: Array.from({ length: 500 }, (_, i) => alert("Warning", long(i), { until: utc(NOW + HOUR) })) });
+    await storeEvents(Array.from({ length: 12 }, (_, i) => event(long(i), `${TODAY}T14:00`, `${TODAY}T15:00`, { id: "", place: long(i) })));
+    for (let i = 0; i < 12; i++) await notice(`${i}-`.padEnd(200, "i"), { section: long(i), status_label: long(i), headline: long(i), starts_at: utc(NOW), ends_at: utc(NOW + DAY), published_at: utc(NOW - HOUR - i * MIN) });
+    const r = await (at(NOW), ask()), bytes = (await r.clone().arrayBuffer()).byteLength, f = await r.json<DeviceFeed>();
+    expect([f.warnings!.length, f.notices!.length, f.events!.length]).toEqual([20, 8, 8]);
+    for (const t of [f.weather!.condition, f.weather!.icon, ...f.warnings!.map(w => w.title), ...f.notices!.flatMap(n => [n.section, n.status, n.headline]), ...f.events!.flatMap(e => [e.title, e.place])]) expect(t.length).toBeLessThanOrEqual(300);
+    return bytes;
+  }
+  it("stays under 40 KB with titles of 500 KB and 500 warnings", async () => {
+    expect(await sizeWith("x", 500_000)).toBeLessThan(40_000);
+  });
+  it("is at most about 120 KB, when every character is one JSON writes as six", async () => {
+    const worst = await sizeWith("\u0001", 1000);
+    expect(worst).toBeGreaterThan(100_000);
+    expect(worst).toBeLessThan(120_000);
   });
 });
 
@@ -224,6 +275,16 @@ describe("too old to trust", () => {
 });
 
 describe("warnings", () => {
+  it("keeps one whose until has passed, since it may have been extended", async () => {
+    await store("alerts", { items: [alert("Warning", "Wind warning", { until: utc(NOW - HOUR) })] });
+    expect((await feed()).warnings).toEqual([{ kind: "Warning", title: "Wind warning", until: "2026-12-17T12:10:00-04:00" }]);
+  });
+  it("gives at most 20, dropping statements before any warning", async () => {
+    await store("alerts", { items: [...Array.from({ length: 30 }, (_, i) => alert("Statement", `s${i}`)), alert("Watch", "watch"), alert("Warning", "warning")] });
+    const w = (await feed()).warnings!;
+    expect(w).toHaveLength(20);
+    expect(w.slice(0, 3).map(x => x.title)).toEqual(["warning", "watch", "s0"]);
+  });
   it("puts warnings first, then watches, then statements, each newest first", async () => {
     const old = { publishedAt: utc(NOW - 5 * HOUR) };
     await store("alerts", { items: [alert("Statement", "s"), alert("Watch", "old watch", old), alert("Warning", "old warning", old), alert("Watch", "new watch"), alert("Warning", "new warning"), { ...alert("Warning", "not weather"), cat: "Traffic" }] });
@@ -256,12 +317,16 @@ describe("which notices", () => {
     await notice("reopened", { headline: "Robie Street reopened" });
     expect(await ids()).toEqual(["yes"]);
   });
-  it("go at their end time, even with a label that keeps its own words", async () => {
-    const ends = { ends_at: utc(NOW) };
-    await notice("plain", ends);
-    await notice("restored", { status_label: "Restored", ...ends });
-    expect(await ids(NOW - 1000)).toHaveLength(2);
+  it("go at their end time", async () => {
+    await notice("plain", { ends_at: utc(NOW) });
+    expect(await ids(NOW - 1000)).toEqual(["plain"]);
     expect(await ids(NOW)).toEqual([]);
+  });
+  it("go once their status says Restored or Completed, but not for those words in a headline", async () => {
+    await notice("restored", { status_label: "Restored" });
+    await notice("completed", { status_label: "Completed early", headline: "Evacuation of two streets" });
+    await notice("partly", { headline: "Power restored to some of Bedford" });
+    expect(await ids()).toEqual(["partly"]);
   });
   it("carry the label readers see now", async () => {
     await notice("n", { status_label: "Upcoming", starts_at: utc(NOW), ends_at: utc(NOW + HOUR) });
@@ -275,6 +340,11 @@ describe("which notices", () => {
     expect(await ids()).toEqual(["fire", "boil", "n1", "n2", "n3", "n4", "n5", "n6"]);
     expect((await feed()).notices!.map(n => n.urgent)).toEqual([true, true, false, false, false, false, false, false]);
   });
+  it("are the newest 8 when more than 8 are urgent", async () => {
+    for (let i = 1; i <= 10; i++) await notice(`fire${i}`, { headline: "Fire on Barrington Street", published_at: utc(NOW - i * HOUR) });
+    await notice("road", { published_at: utc(NOW) });
+    expect(await ids()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map(i => `fire${i}`));
+  });
 });
 
 describe("nothing is told twice", () => {
@@ -284,10 +354,41 @@ describe("nothing is told twice", () => {
     await notice("road", { published_at: utc(NOW - 2 * DAY) });
     expect(await ids()).toEqual(["ns-power-outages-2026-12-17", "road"]);
   });
-  it("doesn't bring back yesterday's outage notice once the newest is over", async () => {
+  it.each(["Ended", "Restored", "Completed"])("doesn't bring back yesterday's outage notice once the newest is %s", async status_label => {
     await notice("ns-power-outages-2026-12-16", { published_at: utc(NOW - DAY) });
-    await notice("ns-power-outages-2026-12-17", { status_label: "Ended" });
+    await notice("ns-power-outages-2026-12-17", { status_label });
     expect(await ids()).toEqual([]);
+  });
+  it("never drops an urgent notice still in effect, whatever its id, whether or not the warnings list is known", async () => {
+    await notice("ns-power-outages-2026-12-17");
+    await notice("ns-power-outages-2026-12-16", { headline: "Outage: shelter in place in Dartmouth", published_at: utc(NOW - DAY) });
+    await notice("weather-surge-2026-12-15", { headline: "Storm surge: evacuation of two streets", published_at: utc(NOW - 2 * DAY) });
+    await notice("weather-fire-2026-12-14", { headline: "Fire weather", status_label: "Ended", published_at: utc(NOW - 3 * DAY) });
+    const want = ["ns-power-outages-2026-12-16", "weather-surge-2026-12-15", "ns-power-outages-2026-12-17"];
+    expect(await ids()).toEqual(want);
+    await store("alerts", { items: [] });
+    expect(await ids()).toEqual(want);
+  });
+  it("keeps a weather notice published since the warnings list was refreshed, which can't know about it", async () => {
+    await store("alerts", { items: [] }, NOW - 20 * MIN);
+    await notice("weather-before", { published_at: utc(NOW - 21 * MIN) });
+    await notice("weather-same", { published_at: utc(NOW - 20 * MIN) });
+    await notice("weather-since", { published_at: utc(NOW - 19 * MIN) });
+    for (let i = 0; i < 8; i++) await notice(`road${i}`, { published_at: utc(NOW - MIN) });
+    const n = (await feed()).notices!;
+    expect(n.map(x => x.id)).toEqual(["weather-since", "road0", "road1", "road2", "road3", "road4", "road5", "road6"]);
+    expect(n[0].urgent).toBe(false);
+    // The next refresh covers it
+    await store("alerts", { items: [] }, NOW - 5 * MIN);
+    expect((await ids())[0]).toBe("road0");
+  });
+  it("puts the weather notice straight after the urgent ones when the warnings list isn't known, so newer ones can't push it out", async () => {
+    await notice("weather-wind-2026-12-16", { headline: "Wind warning in effect", published_at: utc(NOW - DAY) });
+    await notice("fire", { headline: "Fire on Barrington Street", published_at: utc(NOW - 2 * DAY) });
+    for (let i = 0; i < 9; i++) await notice(`road${i}`);
+    const n = (await feed()).notices!;
+    expect(n.map(x => x.id)).toEqual(["fire", "weather-wind-2026-12-16", "road0", "road1", "road2", "road3", "road4", "road5"]);
+    expect(n.map(x => x.urgent).slice(0, 3)).toEqual([true, false, false]);
   });
   it("leaves weather notices to the warnings list while it's known, even when empty", async () => {
     await notice("weather-wind-2026-12-17");
@@ -311,16 +412,18 @@ describe("urgent and over, the same as the site's alert bar", () => {
     "Police look for missing man", "Missing youth located", "Dismissing a rumour", "Evacuation of two streets", "Residents evacuated", "Re-evacuated area", "Shelter in place in Dartmouth", "Shelter in place lifted",
     "Fire on Barrington Street", "Firefighters recruiting", "Campfire Lane closed for paving", "Fire hydrant flushing in Bedford", "Hazmat crews on scene", "Non-emergency line is down", "Emergencyline test", "Emergency alert test",
     "Overnight parking ban in effect", "Snow clearing on Main Street", "Water main work on Quinpool Road", "Ferry cancelled", "Ferry canceled", "Lane closure on Robie Street", "Bridge reopened", "Overnight work", "Work is over",
-    "Robie Street closure ended", "Homicide arrest, suspect charged", "9,884 customers without power", "Wind warning in effect", "City offices closed", "Final update: road flooding", "Resolved: outage", ""];
+    "Robie Street closure ended", "Homicide arrest, suspect charged", "9,884 customers without power", "Wind warning in effect", "City offices closed", "Final update: road flooding", "Resolved: outage", "Power restored to some of Bedford", "Paving completed on one street", ""];
   const LABELS = ["", "Ongoing", "Upcoming", "Scheduled", "Scheduled time over", "Lifted", "Final update", "Resolved", "Reopened", "Located", "Cancelled", "Canceled", "Ended", "Restored", "Completed", "Update"];
-  it("agrees with notices.js on every mix of section, headline and label", () => {
+  // The one deliberate difference: these statuses are over here, while the site still lists the notice
+  const STRICTER = ["Restored", "Completed"];
+  it("agrees with notices.js on every mix of section, headline and label, but for the statuses Restored and Completed", () => {
     const seen = new Set<string>();
     for (const section of SECTIONS) for (const headline of HEADLINES) for (const statusLabel of LABELS) {
       const n = { section, headline, statusLabel }, site = noticeSeverity(n, noticeType(n));
       const over = saysOver(statusLabel, headline), urgent = onAlertBar(section, headline);
       const what = JSON.stringify(n);
-      expect(over, what).toBe(site === "resolved");
-      if (!over) expect(urgent, what).toBe(site === "urgent");
+      expect(over, what).toBe(site === "resolved" || STRICTER.includes(statusLabel));
+      if (site !== "resolved") expect(urgent, what).toBe(site === "urgent");
       seen.add(`${site} ${urgent}`);
     }
     // The mix really has every answer in it
@@ -388,6 +491,7 @@ describe("GET /api/device/v1", () => {
     expect(r.headers.get("content-type")).toBe("application/json; charset=utf-8");
     expect(r.headers.get("cache-control")).toBe("public, max-age=60");
     expect(r.headers.get("access-control-allow-origin")).toBe("*");
+    expect(r.headers.get("access-control-expose-headers")).toBe("etag");
     expect(r.headers.get("set-cookie")).toBeNull();
     expect(await r.json()).toEqual(await feed());
     // Two queries, neither about a person
@@ -400,7 +504,7 @@ describe("GET /api/device/v1", () => {
     const get = await ask(), head = await ask({ method: "HEAD" });
     expect(head.status).toBe(200);
     expect(await head.text()).toBe("");
-    for (const h of ["etag", "cache-control", "content-type", "access-control-allow-origin"]) expect(head.headers.get(h), h).toBe(get.headers.get(h));
+    for (const h of ["etag", "cache-control", "content-type", "access-control-allow-origin", "access-control-expose-headers"]) expect(head.headers.get(h), h).toBe(get.headers.get(h));
   });
   it("refuses every other method without asking the database", async () => {
     for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
@@ -449,7 +553,7 @@ describe("the ETag", () => {
       const r = await ask({ method, headers: { "if-none-match": have } });
       expect(r.status, have).toBe(304);
       expect(await r.text(), have).toBe("");
-      for (const h of ["etag", "cache-control", "access-control-allow-origin"]) expect(r.headers.get(h), `${h} ${have}`).toBe(first.headers.get(h));
+      for (const h of ["etag", "cache-control", "access-control-allow-origin", "access-control-expose-headers"]) expect(r.headers.get(h), `${h} ${have}`).toBe(first.headers.get(h));
     }
     for (const have of ['"other"', "", strong.replaceAll('"', ""), `"x${strong.slice(1)}`]) expect((await ask({ headers: { "if-none-match": have } })).status, have).toBe(200);
   });
@@ -465,11 +569,29 @@ describe("the shared copy", () => {
     expect(second.headers.get("etag")).toBe(first.headers.get("etag"));
     expect((await ask({ headers: { "if-none-match": first.headers.get("etag")! } }, w.env)).status).toBe(304);
   });
-  it("is never kept when a part is missing, so a failure is tried again", async () => {
+  it("is kept for 60 seconds when whole, and 15 with a part missing, here and on the screen", async () => {
     await storeAll();
     at(NOW);
-    expect(await (await ask({}, watched(/FROM stories/).env)).json()).toMatchObject({ notices: null });
-    expect(await (await ask()).json()).toMatchObject({ notices: [{ id: "road" }] });
+    for (const [bad, age] of [[/(?!)/, 60], [/FROM stories/, 15], [/FROM feeds/, 15]] as const) {
+      await caches.default.delete(CACHE_KEY);
+      const first = await ask({}, watched(bad).env), tag = first.headers.get("etag")!, w = watched();
+      expect((await caches.default.match(CACHE_KEY))!.headers.get("cache-control"), String(bad)).toBe(`public, max-age=${age}`);
+      // The next screen gets the same answer and the same age, as a 200 or a 304, without the database
+      const next = await ask({}, w.env), same = await ask({ headers: { "if-none-match": tag } }, w.env);
+      expect(await next.json(), String(bad)).toEqual(await first.json());
+      expect([next.status, same.status]).toEqual([200, 304]);
+      for (const r of [first, next, same]) expect(r.headers.get("cache-control"), String(bad)).toBe(`public, max-age=${age}`);
+      expect(w.asked).toEqual([]);
+    }
+  });
+  it("is asked for again when the one kept has no ETag, and replaced", async () => {
+    await storeAll();
+    at(NOW);
+    await caches.default.put(CACHE_KEY, new Response('{"v":0}', { headers: { "cache-control": "public, max-age=60" } }));
+    const r = await ask();
+    expect(r.headers.get("etag")).toMatch(/^W\/"/);
+    expect(await r.json()).toMatchObject({ v: 1 });
+    expect((await caches.default.match(CACHE_KEY))!.headers.get("etag")).toBe(r.headers.get("etag"));
   });
 });
 

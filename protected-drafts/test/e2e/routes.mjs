@@ -2343,7 +2343,7 @@ try {
       const get = (method, headers = {}) => fetch(`${B}/api/device/v1`, { method, headers });
       const keys = o => Object.keys(o ?? {}).join(" ");
       const first = await get("GET"), tag = first.headers.get("etag") ?? "", d = await first.json().catch(() => null);
-      ok(first.status === 200 && first.headers.get("access-control-allow-origin") === "*" && first.headers.get("cache-control") === "public, max-age=60" && !first.headers.get("set-cookie"), "api: /api/device/v1 answers, for any page, cacheable for a minute", http(first));
+      ok(first.status === 200 && first.headers.get("access-control-allow-origin") === "*" && first.headers.get("access-control-expose-headers") === "etag" && first.headers.get("cache-control") === "public, max-age=15" && !first.headers.get("set-cookie"), "api: /api/device/v1 answers, for any page, cacheable for 15 seconds since a part (events) is missing", `${http(first)} ${first.headers.get("cache-control")}`);
       ok(d?.v === 1 && keys(d) === "v generatedAt weather warnings notices events updatedAt" && keys(d.updatedAt) === "weather warnings notices events"
         && keys(d.weather) === "tempC feelsLikeC condition icon night observedAt"
         && d.warnings?.length === 2 && d.warnings.every(w => keys(w) === "kind title until")
