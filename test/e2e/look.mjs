@@ -275,8 +275,8 @@ try {
         r.abort().catch(() => {});
       });
       await p.setViewport(phone ? { width, height, isMobile: true, hasTouch: true } : { width, height });
-      const media = [...(isDark ? [{ name: "prefers-color-scheme", value: "dark" }] : []), ...(reduced ? [{ name: "prefers-reduced-motion", value: "reduce" }] : [])];
-      if (media.length) await p.emulateMediaFeatures(media);
+      // The colour scheme is always set, light or dark: left alone, Chrome follows the computer's own setting (#190)
+      await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: isDark ? "dark" : "light" }, ...(reduced ? [{ name: "prefers-reduced-motion", value: "reduce" }] : [])]);
       try {
         const res = await p.goto(B + route, { waitUntil: "load" });
         if (!res || res.status() >= 400) { bad = true; notes.push(`${tag}: main response ${res ? `HTTP ${res.status()}` : "missing"}`); }
