@@ -11,6 +11,7 @@ Live at https://talkhalifax.ca.
 - [docs/PLATFORM.md](docs/PLATFORM.md): everything that exists today, file by file
 - [docs/OPERATING-MODEL.md](docs/OPERATING-MODEL.md): the agent team, schedules and Telegram
 - [docs/DESIGN-SYSTEM.md](docs/DESIGN-SYSTEM.md): tokens, components, layout
+- [docs/DEVICE-FEED.md](docs/DEVICE-FEED.md): the small public feed for home screens
 - [docs/ROADMAP.md](docs/ROADMAP.md): what is next
 - [docs/TECH-DEBT.md](docs/TECH-DEBT.md): what we owe
 - [docs/RECOVERY.md](docs/RECOVERY.md): backing up and restoring the database
