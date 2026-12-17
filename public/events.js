@@ -1,4 +1,4 @@
-// TalkHalifax: the Events tab. Loaded by app.js the first time someone opens #events.
+// TalkHalifax: the Events tab. Loaded by app.js the first time someone opens #events, or with Home's events.
 // Events come from /api/events (Halifax Public Libraries' events feed, the next two weeks), shown as the library lists
 // them: when, where, who it's for, and a link to the library's page for details and registration.
 (function () {
@@ -11,7 +11,8 @@
     try { return new URL(s).protocol === "https:" ? s : null; } catch (e) { return null; }
   };
   const safeImage = s => typeof s !== "string" || /['"()\\\s]/.test(s) ? null : safeLink(s);
-  const href = u => esc(safeLink(u) || safeLink(data?.sourceUrl) || LIBRARY_EVENTS);
+  const linkTo = u => safeLink(u) || safeLink(data?.sourceUrl) || LIBRARY_EVENTS;
+  const href = u => esc(linkTo(u));
   const MONTHS = ["Jan.", "Feb.", "March", "April", "May", "June", "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec."];
   const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const WHEN = [["today", "Today"], ["weekend", "This weekend"], ["week", "This week"], ["all", "Next two weeks"]];
@@ -24,7 +25,7 @@
   try { Object.assign(F, JSON.parse(localStorage.getItem("th-events") || "{}"), { open: null }); } catch (e) {}
   const save = () => { try { localStorage.setItem("th-events", JSON.stringify({ when: F.when, who: F.who, area: F.area })); } catch (e) {} };
 
-  // ---------- dates, in Halifax time (the feed gives local times as YYYY-MM-DDTHH:MM) ----------
+  // ---------- dates, in Halifax time (the feed gives local times as YYYY-MM-DDTHH:MM, or just YYYY-MM-DD for all day) ----------
   const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Halifax" });
   const addDays = (ymd, n) => { const d = new Date(ymd + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const weekday = ymd => new Date(ymd + "T12:00:00Z").getUTCDay();
@@ -34,13 +35,15 @@
     const date = `${DAYS[d.getUTCDay()]}, ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
     return ymd === t ? `Today · ${date}` : ymd === addDays(t, 1) ? `Tomorrow · ${date}` : date;
   }
-  /** "10:30 a.m.", "2 p.m.", "noon" */
+  const allDay = local => local.length <= 10;
+  /** "10:30 a.m.", "2 p.m.", "noon", or "All day" for a date with no time */
   function clock(local) {
+    if (allDay(local)) return "All day";
     const [h, m] = local.slice(11, 16).split(":").map(Number);
     if (h === 12 && !m) return "noon";
     return `${h % 12 || 12}${m ? ":" + String(m).padStart(2, "0") : ""} ${h < 12 ? "a.m." : "p.m."}`;
   }
-  const span = e => e.endLocal && e.endLocal.slice(0, 10) === e.startLocal.slice(0, 10) && e.endLocal !== e.startLocal
+  const span = e => allDay(e.startLocal) ? "all day" : e.endLocal && !allDay(e.endLocal) && e.endLocal.slice(0, 10) === e.startLocal.slice(0, 10) && e.endLocal !== e.startLocal
     ? `${clock(e.startLocal)} to ${clock(e.endLocal)}` : clock(e.startLocal);
   const shortDay = ymd => { const d = new Date(ymd + "T12:00:00Z"); return `${DAYS[d.getUTCDay()].slice(0, 3)}, ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`; };
   const ago = iso => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
@@ -178,6 +181,8 @@
       load(false);
     },
     refresh() { return load(true); },
+    // Home's "Today in Halifax" (views/home.js) shows events too: the same words for times and days, flags and safe links
+    clock, shortDay, flags, linkTo,
   };
 
   // ---------- styles (only this page uses them) ----------

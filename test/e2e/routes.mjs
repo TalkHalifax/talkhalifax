@@ -142,9 +142,8 @@ const SEED_LATEST = [
   apiUser("u_e2e_liker", "password", "e2e_liker", "E2E Liker", "member"),
   apiSession("s_e2e_liker", "u_e2e_liker", T + 864e5),
 ].join(" ");
-// #137: Latest mixes settled articles and published notices, newest change first. Four City Hall notices, none urgent and
-// none at `now`, so the "Right now" rail (the three notices at `now` fill it), the alert bar, the LIVE count and Articles
-// don't change. On Notices, e2e-notice-updated is current (City, info); e2e-notice-ended ("ended") and
+// Four City Hall notices, none urgent and none at `now`, so "Right now" (the three notices at `now` fill it), the alert
+// bar, the LIVE count and Articles don't change. On Notices, e2e-notice-updated is current (City, info); e2e-notice-ended ("ended") and
 // e2e-notice-superseded (superseded_by) are resolved, so under Earlier. The draft never leaves the database.
 const hoursBefore = h => new Date(Date.parse(now) - h * 36e5).toISOString().replace(/\.\d+Z$/, "Z");
 const mixedNotice = (id, stage, headline, at, { updated = null, version = 1, supersededBy = null } = {}) => `INSERT INTO stories (id, kind, section, area, headline, dek, facts, body, means, source_url, published_at, updated_at, last_newsroom_update, version, stage, developing_since, superseded_by)
@@ -154,17 +153,14 @@ const SEED_MIXED = [
   mixedNotice("e2e-notice-updated", "developing", "A notice with an update", hoursBefore(72), { updated: hoursBefore(12), version: 2 }),
   mixedNotice("e2e-notice-draft", "draft", "A draft notice", now),
   mixedNotice("e2e-notice-superseded", "archived", "A notice that was replaced", hoursBefore(6), { supersededBy: "e2e-notice" }),
-  // #179: its schedule has passed. Already resolved and out of Latest, so its label changes nothing else here
+  // #179: its schedule has passed. Already resolved, so its label changes nothing else here
   `UPDATE stories SET status_label = 'Upcoming', starts_at = '${hoursBefore(5)}', ends_at = '${hoursBefore(1)}' WHERE id = 'e2e-notice-superseded';`,
 ].join(" ");
-// Latest, exactly, in order: e2e-article (at `now`), then the updated notice (12 h ago), e2e-api-archived (a day),
-// the ended notice (36 h) and e2e-long (two days). Never drafts, developing articles or the superseded notice, and
-// (#139) never a Water or Roads notice: hw-e2e-boil, hw-e2e-shutoff and hw-e2e-changed are Water, e2e-notice is Roads.
-const LATEST_IDS = ["e2e-article", "e2e-notice-updated", "e2e-api-archived", "e2e-notice-ended", "e2e-long"];
-// #139: the seeded notices Latest leaves out by type, each still listed on Notices
-const LATEST_SKIPPED = ["hw-e2e-boil", "hw-e2e-shutoff", "hw-e2e-changed", "e2e-notice"];
-// The types a notice row's pill starts with, as public/views/notices.js has them
-const N_TYPES = ["Emergency", "Police", "Roads", "Water", "Transit", "Winter", "Weather", "City"];
+// Latest, exactly, in order (#191: settled articles only): e2e-article (at `now`), e2e-api-archived (a day ago) and
+// e2e-long (two days). Never a notice, a draft or a developing article.
+const LATEST_IDS = ["e2e-article", "e2e-api-archived", "e2e-long"];
+// Every published notice in the seed: none is in Latest, and each is listed on Notices
+const NOTICE_IDS = ["hw-e2e-boil", "hw-e2e-shutoff", "hw-e2e-changed", "e2e-notice", "e2e-notice-updated", "e2e-notice-ended", "e2e-notice-superseded"];
 // This run's marker: a user only this run's data has, so the Worker on the port can be checked as ours. A user, not a
 // story, since some checks count stories exactly: Developing pins exactly three, and Latest has exactly LATEST_IDS.length
 // cards (the #62 T2 Latest checks, the offline check, and the equal-height checks).
@@ -237,8 +233,8 @@ try {
   if (!ours) throw new StartupError(`port ${PORT} answered, but not as this run's Worker (${RUN_USER} missing); not testing someone else's Worker`);
   browser = await puppeteer.launch({ executablePath: browserPath(), headless: true, userDataDir: mkdtempSync(join(tmpdir(), "th-e2e-")), args: process.env.CI ? ["--no-sandbox"] : [] });
   const errors = [];
-  // #62 T5 and T6: the boxes of Home's grid, main column and "Right now" rail, with the rail shown (a stand-in line in it) or
-  // hidden, and whether the page scrolls sideways. One evaluate, so the change and the reads go together.
+  // #62 T5 and T6: the boxes of Home's grid, main column and "Right now" section, with the section shown (a stand-in line in
+  // it) or hidden, and whether the page scrolls sideways. One evaluate, so the change and the reads go together.
   const homeColumns = (p, showRail) => p.evaluate(show => {
     const rail = document.getElementById("homeRail");
     if (show) {
@@ -260,9 +256,9 @@ try {
       return "";
     } catch (e) { return `couldn't click ${sel}: ${String(e?.message ?? e).split("\n")[0]}`; }
   };
-  // #141: Home has no tabs at any width, and neither column is a tab panel. Below 1024px "Right now" isn't shown even once
-  // Home has filled and unhidden it; from 1024px up it shows beside the main column, labelled by its head. Waits for Home to
-  // unhide the rail first (it does once the stories load), so a hidden rail can't pass for one CSS hides. Three checks.
+  // #141: Home has no tabs at any width, and neither column is a tab panel. #191: "Right now" shows at every width: first in
+  // the one column below 1024px, and beside the main column from 1024px up, labelled by its head. Waits for Home to unhide
+  // it first (it does once the stories load). Three checks.
   const checkNoTabs = async (p, tag, w) => {
     await p.waitForFunction(() => document.getElementById("homeRail")?.hidden === false, { timeout: 10000 }).catch(() => {});
     const s = await p.evaluate(() => {
@@ -273,13 +269,14 @@ try {
         homeTabs: !!document.getElementById("homeTabs"), tablists: home.querySelectorAll('[role="tablist"]').length,
         dataTab: home.getAttribute("data-tab"), mainRole: m.getAttribute("role"), railRole: r.getAttribute("role"),
         railBy: r.getAttribute("aria-labelledby"), unhidden: r.hidden === false, display: getComputedStyle(r).display,
-        rail: { top: rb.top, left: rb.left, width: rb.width, height: rb.height }, main: { top: mb.top, right: mb.right, width: mb.width },
+        rail: { top: rb.top, left: rb.left, width: rb.width, height: rb.height }, main: { top: mb.top, left: mb.left, right: mb.right, width: mb.width },
       };
     });
     ok(!!s && !s.homeTabs && s.tablists === 0, `${tag}: Home has no tabs, with no #homeTabs and no tab list`, s ? `#homeTabs ${s.homeTabs ? "found" : "gone"}, ${s.tablists} tab lists` : "Home's columns are missing");
     ok(!!s && s.mainRole === null && s.railRole === null && s.dataTab === null, `${tag}: neither Home column is a tab panel, and #home has no data-tab`, s ? `${s.mainRole} | ${s.railRole} | ${s.dataTab}` : "Home's columns are missing");
     if (w < 1024) {
-      ok(!!s && s.unhidden && s.display === "none" && s.rail.height === 0 && s.rail.width === 0, `${tag}: the Right now column isn't shown below 1024px, even once Home fills it`, s ? `${s.unhidden ? "unhidden" : "still hidden"}, display ${s.display}, ${s.rail.width}x${s.rail.height}px` : "Home's columns are missing");
+      ok(!!s && s.unhidden && s.rail.height > 0 && Math.abs(s.rail.width - s.main.width) <= 1 && Math.abs(s.rail.left - s.main.left) <= 1 && Math.abs(s.rail.top - s.main.top) <= 1 && s.railBy === "railH",
+        `${tag}: below 1024px Right now is first in the one column, at its full width, labelled by its head`, s ? JSON.stringify(s) : "Home's columns are missing");
     } else {
       ok(!!s && s.unhidden && s.display !== "none" && s.rail.width > 0 && s.main.width > 0 && s.rail.left >= s.main.right - 1 && Math.abs(s.rail.top - s.main.top) <= 1 && s.railBy === "railH",
         `${tag}: the Right now column shows beside the main column, labelled by its head`, s ? JSON.stringify(s) : "Home's columns are missing");
@@ -483,7 +480,8 @@ try {
         const p = await open("home");
         await p.waitForSelector('#pins [data-article="e2e-developing"]', { timeout: 10000 }).catch(() => {});
         const heads = await p.evaluate(() => ({ sec: document.getElementById("pinsH")?.textContent.trim() ?? "", h1: document.querySelector("#home h1")?.textContent.trim() ?? "" }));
-        ok(heads.sec === "Developing" && heads.h1 === "Developing and latest stories", `${label}: Home's section head still reads Developing, and its h1 Developing and latest stories`, `${heads.sec} | ${heads.h1}`);
+        // #191: Home opens with the weather and notices now, so its hidden h1 no longer lists only stories
+        ok(heads.sec === "Developing" && heads.h1 === "Home", `${label}: Home's section head still reads Developing, and its h1 reads Home`, `${heads.sec} | ${heads.h1}`);
         const why = width === 375 ? await p.waitForSelector("#tabBar", { visible: true, timeout: 5000 }).then(() => "", () => "the tab bar didn't show") : "";
         const old = await p.evaluate(() => ({ pins: !!document.querySelector('#pins [data-article="e2e-developing"]'), text: document.body.innerText.includes("Developing Stories"), all: document.body.textContent.includes("Developing Stories") }));
         ok(!why && old.pins && !old.text && !old.all, `${label}: nothing on Home or in the tab bar says Developing Stories`, why || JSON.stringify(old));
@@ -897,22 +895,21 @@ try {
       const p = await open("home");
       await p.waitForSelector("#home .card[data-article]", { timeout: 5000 }).catch(() => {});
 
-      // #62 T1: Home has its grid, its Developing and Latest sections, a labelled "Right now" side column, and their heads.
-      // #141: the side column is in the page and labelled by its head at every width (CSS hides it below 1024px)
+      // #62 T1: Home has its grid, its Developing, Latest and labelled "Right now" sections, and their heads
       {
         ok(await view(p) === "home", `${label}: Home shows the home view`);
         const has = await p.evaluate(() => ({
           grid: !!document.querySelector("#home .home-grid"),
           pins: !!document.querySelector("#home #pinsSec #pins"),
           feed: !!document.querySelector("#home #feedSec #feed"),
-          rail: !!document.querySelector('aside#homeRail[aria-labelledby="railH"]'),
+          rail: !!document.querySelector('#home section#homeRail[aria-labelledby="railH"]'),
           heads: ["railH", "pinsH", "feedH"].map(id => document.getElementById(id)?.textContent.trim() ?? ""),
         }));
         ok(has.grid, `${label}: Home has its grid`);
         ok(has.pins, `${label}: Home has a Developing section with a place for its cards`);
         ok(has.feed, `${label}: Home has a Latest section with a place for its feed`);
-        ok(has.rail, `${label}: Home has a side column labelled by its head`);
-        ok(has.heads[0] === "Right now", `${label}: the side column's head reads Right now`, has.heads[0]);
+        ok(has.rail, `${label}: Home has a Right now section labelled by its head`);
+        ok(has.heads[0] === "Right now", `${label}: the Right now section's head reads Right now`, has.heads[0]);
         ok(has.heads[1] === "Developing", `${label}: the Developing section's head reads Developing`, has.heads[1]);
         ok(has.heads[2] === "Latest", `${label}: the Latest section's head reads Latest`, has.heads[2]);
       }
@@ -961,20 +958,9 @@ try {
             return !!t && Number.isFinite(Date.parse(t.getAttribute("datetime"))) && /^(Published|Updated) \S/.test(t.textContent.trim());
           }),
           stampTexts: lcs.map(c => c.querySelector(".lc-stamp")?.textContent.trim() ?? ""),
-          // #137: Latest holds notices too; only article cards have no pill, and only they have a heart and a count
-          kinds: lcs.map(c => c.dataset.kind ?? ""),
-          articleCards: lcs.filter(c => c.dataset.kind === "article").length,
-          cardPills: document.querySelectorAll('#feed .latest-card[data-kind="article"] .pill').length,
-          // A notice row: one type pill, its one [data-article] the headline button, no heart and no comment count
-          noticeRows: lcs.filter(c => c.dataset.kind === "notice").map(c => {
-            const arts = c.querySelectorAll("[data-article]"), open = c.querySelector(":scope > button.lc-open");
-            const pills = c.querySelectorAll(".lc-counts .pill");
-            return { id: open?.dataset.article ?? "", pills: pills.length, pill: pills[0]?.textContent.trim() ?? "",
-              title: open?.querySelector(".tt")?.textContent.trim() ?? "", opens: arts.length === 1 && arts[0] === open,
-              likes: c.querySelectorAll(".like").length, cmts: c.querySelectorAll(".cmts").length };
-          }),
+          cardPills: document.querySelectorAll("#feed .latest-card .pill").length,
           // The story opens only from the headline button; the heart carries the same story id as data-like, never data-article
-          cardWiring: lcs.some(c => c.dataset.kind === "article") && lcs.filter(c => c.dataset.kind === "article").every(c => {
+          cardWiring: lcs.length > 0 && lcs.every(c => {
             const arts = c.querySelectorAll("[data-article]"), open = c.querySelector(":scope > button.lc-open");
             const likes = c.querySelectorAll(".lc-counts .like[data-like]"), id = open?.dataset.article;
             return arts.length === 1 && arts[0] === open && !!id && likes.length === 1 && likes[0].dataset.like === id
@@ -1001,39 +987,22 @@ try {
       ok(home.pinCards >= 1 && home.pinFt, `${label}: every pin has a timestamp and a message count`, `${home.pinCards} pins`);
       ok(home.pinCards >= 1 && home.pinViewers, `${label}: every pin has a viewer count`, `${home.pinCards} pins`);
       ok(home.feedKids >= 1 && home.feedCardsOnly && home.feedRows === 0 && home.feedCards === 0, `${label}: Latest is Latest cards only, no feed rows or cards`, `${home.feedKids} children, ${home.feedRows} rows, ${home.feedCards} cards`);
-      ok(JSON.stringify(home.cardIds) === JSON.stringify(LATEST_IDS), `${label}: Latest mixes settled articles and notices, leaving out Water and Roads, newest change first`, home.cardIds.join(", "));
-      const at = id => home.cardIds.indexOf(id);
-      // #139: e2e-notice (now Roads) is out of Latest; the ended notice (published 36 h ago, never changed) sits above
-      // e2e-long (published two days ago, never changed), so publication alone orders them
-      const pubStamp = id => home.stampTexts[at(id)] ?? "";
-      ok(at("e2e-notice-ended") >= 0 && at("e2e-long") >= 0 && at("e2e-notice-ended") < at("e2e-long") && pubStamp("e2e-notice-ended").startsWith("Published ") && pubStamp("e2e-long").startsWith("Published "), `${label}: a notice published after an article sits above it in Latest`, `${home.cardIds.join(", ")}; ${pubStamp("e2e-notice-ended")} | ${pubStamp("e2e-long")}`);
-      const updStamp = home.stampTexts[at("e2e-notice-updated")] ?? "";
-      ok(at("e2e-notice-updated") >= 0 && at("e2e-notice-updated") < at("e2e-api-archived") && updStamp.startsWith("Updated "), `${label}: an older notice updated since moves up in Latest, its stamp reading Updated`, `${home.cardIds.join(", ")}; ${updStamp}`);
-      const never = ["e2e-notice-draft", "e2e-developing", "e2e-new", "e2e-old"].filter(id => at(id) >= 0);
-      ok(at("e2e-notice-ended") >= 0 && !never.length, `${label}: ended notices show in Latest; drafts and developing articles never do`, never.length ? `in Latest: ${never.join(", ")}` : home.cardIds.join(", "));
-      ok(at("e2e-notice-superseded") === -1, `${label}: a superseded notice stays out of Latest`, home.cardIds.join(", "));
+      // #191: settled articles only; its order by change, its limit of 8 and an Updated stamp are checked on stubbed stories below
+      ok(JSON.stringify(home.cardIds) === JSON.stringify(LATEST_IDS), `${label}: Latest is the settled articles only, newest change first: no notices, drafts or developing stories`, home.cardIds.join(", "));
       ok(home.cardStamps, `${label}: each Latest card reads Published or Updated, with a timestamp`, home.stampTexts.join(" | "));
-      ok(home.cardWiring, `${label}: each Latest article card opens only from its headline, with a heart for its story and a comment count`, `${home.articleCards} article cards of ${home.cardIds.length}`);
-      ok(home.articleCards >= 1 && home.cardPills === 0,`${label}: no Latest article card has a pill`, `${home.cardPills} pills`);
-      // #137: kinds as the seed has them; notice rows carry a type pill and the headline, with no heart and no count
-      const wantKinds = LATEST_IDS.map(id => id.startsWith("hw-") || id.startsWith("e2e-notice") ? "notice" : "article");
-      ok(JSON.stringify(home.kinds) === JSON.stringify(wantKinds), `${label}: each Latest card says whether it is an article or a notice`, home.kinds.join(", "));
-      const badRows = home.noticeRows.filter(r => !(r.pills === 1 && N_TYPES.some(t => r.pill === t || r.pill.startsWith(`${t} · `)) && r.title !== "" && r.opens && r.likes === 0 && r.cmts === 0));
-      // #139: e2e-notice-updated is a City Hall notice with no status label, so noticeType gives City and its pill reads City
-      const cityPill = home.noticeRows.find(r => r.id === "e2e-notice-updated")?.pill ?? "";
-      ok(home.noticeRows.length === wantKinds.filter(k => k === "notice").length && !badRows.length && cityPill === "City", `${label}: each Latest notice row has a type pill and its headline, with no heart and no count`, badRows.length ? JSON.stringify(badRows) : `${home.noticeRows.length} notice rows; e2e-notice-updated reads ${cityPill}`);
+      ok(home.cardWiring, `${label}: each Latest card opens only from its headline, with a heart for its story and a comment count`, `${home.cardIds.length} cards`);
+      ok(home.cardIds.length >= 1 && home.cardPills === 0, `${label}: no Latest card has a pill`, `${home.cardPills} pills`);
       ok(home.stampFonts.length > 0 && home.stampFonts.every(f => f === home.bodyFont && !/JetBrains Mono|monospace/i.test(f)), `${label}: the Latest stamp is in the body font, not mono`, [...new Set(home.stampFonts)].join(" | ") || "no stamps");
       ok(home.firstTitle === "A story that has settled", `${label}: the first Latest card is the settled story`, home.firstTitle);
-      // #141: the rail's contents are checked from 1024px up only, as below that the rail isn't shown
-      if (width >= 1024) {
-        ok(home.railHeads === JSON.stringify(["Weather", "Weather watches and statements", "Notices"]), `${label}: the Right now heads are Weather, watches and statements, then Notices`, home.railHeads);
-        ok(home.wx && home.wxText.includes("15°C") && home.wxText.includes("Sunny") && home.wxAbout.includes("feels like 15°C"), `${label}: the rail's weather row links to Environment Canada`, `${home.wxText.trim()} | ${home.wxAbout}`);
-        ok(home.railText.includes("Rainfall watch in effect") && !home.railText.includes("Wind warning in effect"), `${label}: the rail lists the weather watch, not the warning`);
-      }
+      // #191: Right now shows at every width, so its contents are checked at both
+      ok(home.railHeads === JSON.stringify(["Weather", "Weather watches and statements", "Notices"]), `${label}: the Right now heads are Weather, watches and statements, then Notices`, home.railHeads);
+      ok(home.wx && home.wxText.includes("15°C") && home.wxText.includes("Sunny") && home.wxAbout.includes("feels like 15°C"), `${label}: Right now's weather row links to Environment Canada`, `${home.wxText.trim()} | ${home.wxAbout}`);
+      ok(home.railText.includes("Rainfall watch in effect") && !home.railText.includes("Wind warning in effect"), `${label}: Right now lists the weather watch, not the warning`);
       ok(home.bars.includes("Wind warning in effect"), `${label}: the weather warning is in the alert bar`, home.bars);
-      if (width >= 1024) ok(home.more && home.moreText === "All notices", `${label}: the rail links to All notices`, home.moreText);
+      ok(home.more && home.moreText === "All notices", `${label}: Right now links to All notices`, home.moreText);
 
-      // #62 T3: no heading shows above Home's Developing section
+      // #62 T3: on desktop no heading shows above Home's Developing section. #191: on a phone only Right now's do (its Weather
+      // head is off the screen there, for screen readers)
       {
         const above = await p.evaluate(() => {
           const top = document.getElementById("pinsSec").getBoundingClientRect().top;
@@ -1042,17 +1011,16 @@ try {
             return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.bottom <= top;
           }).map(h => h.textContent.trim());
         });
-        ok(!above.length, `${label}: no heading shows above Home's Developing section`, above.join(" | "));
+        ok(JSON.stringify(above) === JSON.stringify(width < 1024 ? ["Right now", "Weather watches and statements", "Notices"] : []), `${label}: ${width < 1024 ? "only Right now's headings show" : "no heading shows"} above Home's Developing section`, above.join(" | "));
       }
 
-      // #141: the rail's own checks run from 1024px up; below that it isn't shown (checked in the #141 block below)
-      if (width >= 1024) {
+      {
         const railBox = await p.evaluate(() => {
           const el = document.getElementById("homeRail");
           return { shown: !!el && el.hidden === false && el.getBoundingClientRect().height > 0,
             moreH: Math.round(document.querySelector("#railBody a.more")?.getBoundingClientRect().height ?? 0) };
         });
-        ok(railBox.shown, `${label}: the Right now column shows once Home fills it`);
+        ok(railBox.shown, `${label}: Right now shows once Home fills it`);
         // All notices is a finger-sized target: 44px tall at least
         ok(railBox.moreH >= 44, `${label}: All notices is a 44px tap target`, `${railBox.moreH}px`);
       }
@@ -1068,15 +1036,12 @@ try {
         return { ids: rows.map(a => a.dataset.article), hrefs: rows.every(a => a.getAttribute("href") === `#article-${a.dataset.article}`),
           bar: [...document.querySelectorAll("#abars [data-article]")].map(a => a.dataset.article) };
       });
-      // #141: rail checks, desktop only
-      if (width >= 1024) {
-        ok(JSON.stringify([...noRepeat.ids].sort()) === JSON.stringify(["e2e-notice", "hw-e2e-changed", "hw-e2e-shutoff"]) && noRepeat.hrefs, `${label}: the rail shows the notices the alert bar doesn't hold`, noRepeat.ids.join(", "));
-        ok(noRepeat.bar.includes("hw-e2e-boil") && noRepeat.ids.length > 0 && noRepeat.ids.every(id => !noRepeat.bar.includes(id)), `${label}: no notice in the rail is also in the alert bar`, `rail ${noRepeat.ids.join(", ")}; bar ${noRepeat.bar.join(", ")}`);
-      }
-      // #139: Water notices are out of Latest, urgent ones included: the boil-water advisory is in the bar, not in Latest
+      ok(JSON.stringify([...noRepeat.ids].sort()) === JSON.stringify(["e2e-notice", "hw-e2e-changed", "hw-e2e-shutoff"]) && noRepeat.hrefs, `${label}: Right now shows the notices the alert bar doesn't hold`, noRepeat.ids.join(", "));
+      ok(noRepeat.bar.includes("hw-e2e-boil") && noRepeat.ids.length > 0 && noRepeat.ids.every(id => !noRepeat.bar.includes(id)), `${label}: no notice in Right now is also in the alert bar`, `Right now ${noRepeat.ids.join(", ")}; bar ${noRepeat.bar.join(", ")}`);
+      // Notices are out of Latest, urgent ones included: the boil-water advisory is in the bar, not in Latest
       // (Latest is checked as filled, so the advisory's absence isn't an empty feed's)
       const both = await p.evaluate(() => ({ bar: !!document.querySelector('#abars [data-article="hw-e2e-boil"]'), feed: !!document.querySelector('#feed [data-article="hw-e2e-boil"]'), cards: document.querySelectorAll("#feed .latest-card").length }));
-      ok(both.bar && !both.feed && both.cards === LATEST_IDS.length, `${label}: an urgent Water notice is in the alert bar but not in Latest`, JSON.stringify(both));
+      ok(both.bar && !both.feed && both.cards === LATEST_IDS.length, `${label}: an urgent notice is in the alert bar but not in Latest`, JSON.stringify(both));
 
       // A Latest card opens its story, the way readers get there
       {
@@ -1093,33 +1058,32 @@ try {
         await f.close();
       }
 
-      // #137: a Latest notice row opens the notice, the same way
+      // #191: a notice row in Right now opens the notice, the same way (Latest has no notices any more)
       {
         const f = await open("home");
-        await f.waitForSelector('#feed [data-article="e2e-notice-updated"]', { timeout: 5000 }).catch(() => {});
-        const why = await tryClick(f, '#feed [data-article="e2e-notice-updated"]');
-        if (!why) await f.waitForFunction(() => location.hash === "#article-e2e-notice-updated" && document.querySelector("#article h1")?.innerText === "A notice with an update", { timeout: 10000 }).catch(() => {});
+        const why = await tryClick(f, '#railBody [data-article="e2e-notice"]');
+        if (!why) await f.waitForFunction(() => location.hash === "#article-e2e-notice" && document.querySelector("#article h1")?.innerText === "A notice about a road", { timeout: 10000 }).catch(() => {});
         const hash = await f.evaluate(() => location.hash);
-        const h = await heading(f, "A notice with an update"), got = await view(f);
-        ok(!why && hash === "#article-e2e-notice-updated" && h === "A notice with an update" && got === "article", `${label}: clicking a Latest notice row opens the notice`, why || `${hash} ${got} ${h}`);
+        const h = await heading(f, "A notice about a road"), got = await view(f);
+        ok(!why && hash === "#article-e2e-notice" && h === "A notice about a road" && got === "article", `${label}: clicking a notice in Right now opens the notice`, why || `${hash} ${got} ${h}`);
         await f.close();
       }
 
-      // #139: Water and Roads notices never reach Latest (a filled Latest, so it can't pass on an empty feed), and each is
-      // still listed on Notices (each must be found there, so it can't pass on an empty page)
+      // No notice reaches Latest (a filled Latest, so it can't pass on an empty feed), and each is still listed on Notices
+      // (each must be found there, so it can't pass on an empty page)
       {
         const f = await open("home");
         await f.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
-        const feed = await f.evaluate(ids => ({ cards: document.querySelectorAll("#feed .latest-card").length, found: ids.filter(id => !!document.querySelector(`#feed [data-article="${id}"]`)) }), LATEST_SKIPPED);
+        const feed = await f.evaluate(ids => ({ cards: document.querySelectorAll("#feed .latest-card").length, found: ids.filter(id => !!document.querySelector(`#feed [data-article="${id}"]`)) }), NOTICE_IDS);
         await f.close();
         const n = await open("notices");
-        await n.waitForFunction(ids => ids.every(id => !!document.querySelector(`#notices [data-article="${id}"]`)), { timeout: 10000 }, LATEST_SKIPPED).catch(() => {});
-        const missing = await n.evaluate(ids => ids.filter(id => !document.querySelector(`#notices [data-article="${id}"]`)), LATEST_SKIPPED);
+        await n.waitForFunction(ids => ids.every(id => !!document.querySelector(`#notices [data-article="${id}"]`)), { timeout: 10000 }, NOTICE_IDS).catch(() => {});
+        const missing = await n.evaluate(ids => ids.filter(id => !document.querySelector(`#notices [data-article="${id}"]`)), NOTICE_IDS);
         await n.close();
-        ok(feed.cards === LATEST_IDS.length && !feed.found.length && !missing.length, `${label}: Water and Roads notices never appear in Latest, and are still on Notices`, `${feed.cards} Latest cards; in Latest: ${feed.found.join(", ") || "none"}; missing from Notices: ${missing.join(", ") || "none"}`);
+        ok(feed.cards === LATEST_IDS.length && !feed.found.length && !missing.length, `${label}: notices never appear in Latest, and are all on Notices`, `${feed.cards} Latest cards; in Latest: ${feed.found.join(", ") || "none"}; missing from Notices: ${missing.join(", ") || "none"}`);
       }
 
-      // #137: a superseded notice, left out of Latest, is still on Notices, under Earlier
+      // #137: a superseded notice is still on Notices, under Earlier
       {
         const n = await open("notices");
         await n.waitForSelector('#nEarlier [data-article="e2e-notice-superseded"]', { timeout: 10000 }).catch(() => {});
@@ -1128,9 +1092,9 @@ try {
         await n.close();
       }
 
-      // All notices, at the foot of the rail, opens Notices. #141: desktop only, as the rail isn't shown below 1024px. A click
-      // that can't happen is this check's FAIL, never an error that stops the run
-      if (width >= 1024) {
+      // All notices, at the foot of Right now, opens Notices. A click that can't happen is this check's FAIL, never an error
+      // that stops the run
+      {
         const n = await open("home");
         await n.waitForSelector("#railBody a.more", { timeout: 5000 }).catch(() => {});
         const why = await tryClick(n, "#railBody a.more");
@@ -1143,8 +1107,7 @@ try {
       await p.close();
     }
 
-    // #141: Home has no tabs at any width. Below 1024px the "Right now" column isn't shown even once Home fills it; from
-    // 1024px up it shows beside the main column, labelled by its head. Neither column is ever a tab panel.
+    // #141, #191: Home has no tabs at any width, and "Right now" shows at every width, beside the main column from 1024px up
     {
       const p = await open("home");
       await p.waitForSelector("#home .card[data-article]", { timeout: 5000 }).catch(() => {});
@@ -1165,8 +1128,7 @@ try {
         cards: document.querySelectorAll("#feed .latest-card").length,
       }));
       ok(off.viewers.length >= 1 && off.viewers.every(t => t.includes("last seen")), `${label}: offline, every viewer count reads last seen`, off.viewers.join(" | "));
-      // #141: the rail is shown only from 1024px up, so on a phone this checks the Latest cards alone
-      ok((width < 1024 || off.rail) && off.cards === LATEST_IDS.length, `${label}: offline, Home keeps ${width < 1024 ? "" : "its rail and "}its Latest cards`, `rail ${off.rail ? "shown" : "hidden"}, ${off.cards} cards`);
+      ok(off.rail && off.cards === LATEST_IDS.length, `${label}: offline, Home keeps Right now and its Latest cards`, `Right now ${off.rail ? "shown" : "hidden"}, ${off.cards} cards`);
       await p.setOfflineMode(false);
       await p.evaluate(() => window.dispatchEvent(new Event("online")));
       await p.waitForFunction(() => ![...document.querySelectorAll("#pins .viewers")].some(e => e.textContent.includes("last seen")), { timeout: 5000 }).catch(() => {});
@@ -1275,11 +1237,11 @@ try {
       await n.close();
     }
 
-    // Home's rail when the weather comes last: watches and notices show first, and the weather joins them when it lands,
-    // without waiting for the next stories or alerts refresh. The weather request is held back until the rest is in.
-    // Interception has to be on before the page loads, so this page is set up by hand rather than with open().
-    // #141: desktop only, as the rail isn't shown below 1024px.
-    if (width === 1280) {
+    // Right now when the weather comes last: watches and notices show first (Home waits under a second for it), and the
+    // weather joins them when it lands, without waiting for the next stories or alerts refresh. The weather request is held
+    // back until the rest is in. Interception has to be on before the page loads, so this page is set up by hand rather than
+    // with open().
+    {
       const p = await browser.newPage();
       p.on("pageerror", e => errors.push(`${label} #home (held weather): ${e.message}`));
       await p.setViewport({ width, height, isMobile: width < 500, hasTouch: width < 500 });
@@ -1311,9 +1273,9 @@ try {
       await p.close();
     }
 
-    // #64: with no weather, watches or notices, the rail says so and still links to All notices. #141: desktop only, as the
-    // rail isn't shown below 1024px. Interception has to be on before the page loads, as above.
-    if (width === 1280) {
+    // #64, #191: with no weather, watches or notices, Right now says there are no current notices and still links to All
+    // notices. Interception has to be on before the page loads, as above.
+    {
       const p = await browser.newPage();
       p.on("pageerror", e => errors.push(`${label} #home (empty rail): ${e.message}`));
       await p.setViewport({ width, height, isMobile: width < 500, hasTouch: width < 500 });
@@ -1329,14 +1291,14 @@ try {
         r.continue().catch(() => {});
       });
       await p.goto(`${B}/#home`, { waitUntil: "load" });
-      await p.waitForFunction(() => document.querySelector("#railBody .msg")?.textContent.trim() === "Nothing right now.", { timeout: 10000 }).catch(() => {});
+      await p.waitForFunction(() => document.querySelector("#railBody .msg")?.textContent.trim() === "No current notices.", { timeout: 10000 }).catch(() => {});
       const empty = await p.evaluate(() => {
         const rail = document.getElementById("homeRail"), body = document.getElementById("railBody");
         const more = body.querySelector('a.more[href="#notices"][data-go="notices"]');
         return { shown: rail.hidden === false && rail.getBoundingClientRect().height > 0, msg: body.querySelector(".msg")?.textContent.trim() ?? "",
           more: more?.textContent.trim() ?? "", heads: body.querySelectorAll("h3").length, rows: body.querySelectorAll(".feed-row").length };
       });
-      ok(empty.shown && empty.msg === "Nothing right now." && empty.more === "All notices" && empty.heads === 0 && empty.rows === 0, `${label}: with nothing to show, the rail says Nothing right now. and links to All notices`, JSON.stringify(empty));
+      ok(empty.shown && empty.msg === "No current notices." && empty.more === "All notices" && empty.heads === 1 && empty.rows === 0, `${label}: with nothing to show, Right now says No current notices. and links to All notices`, JSON.stringify(empty));
       await p.close();
     }
 
@@ -1410,8 +1372,8 @@ try {
       await p.close();
     }
 
-    // Home's spacing: with no Developing section Latest starts at the top of the main column; below Developing it keeps its gap.
-    // One evaluate hides Developing, reads, and shows it again.
+    // Home's spacing: with no Developing section Latest starts at the top of the main column on desktop, and 36px below Right
+    // now on a phone (#191); below Developing it keeps its gap. One evaluate hides Developing, reads, and shows it again.
     {
       const p = await open("home");
       await p.waitForSelector('#feed [data-article="e2e-article"]', { timeout: 5000 }).catch(() => {});
@@ -1421,19 +1383,20 @@ try {
         pinsSec.hidden = true;
         const margin = getComputedStyle(feedSec).marginTop;
         const top = feedSec.getBoundingClientRect().top;
-        const mainTop = document.querySelector(".home-main").getBoundingClientRect().top;
+        const mainTop = document.querySelector(".home-main").getBoundingClientRect().top, railEnd = document.getElementById("homeRail").getBoundingClientRect().bottom;
         pinsSec.hidden = false;
-        return { both, margin, top, mainTop };
+        return { both, margin, top, mainTop, railEnd };
       });
-      ok(gap.margin === "0px" && Math.abs(gap.top - gap.mainTop) <= 1, `${label}: with no Developing section, Latest starts at the top of the column`, `margin ${gap.margin}, top ${gap.top} vs ${gap.mainTop}`);
+      if (width >= 1024) ok(gap.margin === "0px" && Math.abs(gap.top - gap.mainTop) <= 1, `${label}: with no Developing section, Latest starts at the top of the column`, `margin ${gap.margin}, top ${gap.top} vs ${gap.mainTop}`);
+      else ok(Math.abs(gap.top - gap.railEnd - 36) <= 1, `${label}: with no Developing section, Latest follows Right now with one gap`, `top ${gap.top}, Right now ends at ${gap.railEnd}`);
       ok(gap.both > 0, `${label}: below Developing, Latest keeps its gap`, `${gap.both}px`);
       await p.close();
     }
 
-    // #137: Home's empty states with the mixed feed, and a notice headline kept as text. One evaluate takes the page's own
-    // S and renderHome (the same modules index.html loaded from /app.js), swaps in only the notices, then nothing, then one
-    // notice headlined <b>x</b>, rendering and reading after each, and always puts the real stories back. Synchronous after
-    // the imports, so the 20 s refresh can't land in between.
+    // #137, #191: Home's empty states, and headlines kept as text in Latest and Right now. One evaluate takes the page's own
+    // S and renderHome (the same modules index.html loaded from /app.js), swaps in only the notices, then nothing, then an
+    // article and a notice headlined <b>x</b>, rendering and reading after each, and always puts the real stories back.
+    // Synchronous after the imports, so the 20 s refresh can't land in between.
     {
       const p = await open("home");
       await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
@@ -1444,15 +1407,16 @@ try {
           if (!Array.isArray(real)) return { why: "S.stories isn't loaded" };
           const shown = id => { const el = document.getElementById(id); return !!el && el.hidden === false && el.getBoundingClientRect().height > 0; };
           const read = () => ({ pins: shown("pinsSec"), feed: shown("feedSec"), msg: document.querySelector("#pins .msg")?.textContent.trim() ?? "",
-            kinds: [...document.querySelectorAll("#feed .latest-card")].map(c => c.dataset.kind ?? "") });
+            rows: document.querySelectorAll("#railBody [data-article]").length });
           const notices = real.filter(x => x.kind === "notice");
           const out = { notices: notices.length };
           try {
             S.stories = notices; renderHome(); out.onlyNotices = read();
             S.stories = []; renderHome(); out.neither = read();
-            S.stories = [{ ...notices[0], id: "e2e-probe-escape", headline: "<b>x</b>", stage: "developing", supersededBy: null }]; renderHome();
-            const tt = document.querySelector('#feed .lc-open[data-article="e2e-probe-escape"] .tt');
-            out.escaped = { found: !!tt, text: tt?.textContent ?? "", bold: document.querySelectorAll("#feed .tt b").length };
+            const probe = { ...real.find(x => x.id === "e2e-notice"), headline: "<b>x</b>" };
+            S.stories = [{ ...probe, id: "e2e-probe-notice" }, { ...probe, id: "e2e-probe-article", kind: "article", stage: "archived" }]; renderHome();
+            const text = sel => document.querySelector(sel)?.textContent ?? "missing";
+            out.escaped = { feed: text('#feed .lc-open[data-article="e2e-probe-article"] .tt'), rail: text('#railBody [data-article="e2e-probe-notice"] .tt'), bold: document.querySelectorAll("#home .tt b").length };
           } finally {
             S.stories = real; renderHome();
           }
@@ -1461,21 +1425,21 @@ try {
         } catch (e) { return { why: String(e?.message ?? e) }; }
       });
       const o = st.onlyNotices, z = st.neither, x = st.escaped;
-      ok(!st.why && st.notices > 0 && o && !o.pins && o.feed && o.kinds.length > 0 && o.kinds.every(k => k === "notice"), `${label}: with only notices and nothing developing, Home shows Latest and hides Developing`, st.why || JSON.stringify(o));
+      ok(!st.why && st.notices > 0 && o && o.pins && !o.feed && o.msg.startsWith("Nothing developing right now") && o.rows === 3, `${label}: with only notices, they show in Right now, Developing says nothing is developing and Latest is hidden`, st.why || JSON.stringify(o));
       ok(!st.why && z && z.pins && !z.feed && z.msg.startsWith("Nothing developing right now"), `${label}: with nothing at all, Developing says Nothing developing right now and Latest is hidden`, st.why || JSON.stringify(z));
-      ok(!st.why && x && x.found && x.text === "<b>x</b>" && x.bold === 0, `${label}: a notice headline in Latest is shown as text, never as markup`, st.why || JSON.stringify(x));
+      ok(!st.why && x && x.feed === "<b>x</b>" && x.rail === "<b>x</b>" && x.bold === 0, `${label}: a headline in Latest or Right now is shown as text, never as markup`, st.why || JSON.stringify(x));
       ok(!st.why && st.back === LATEST_IDS.length, `${label}: and Home's Latest comes back whole with the real stories`, st.why || `${st.back} cards`);
       await p.close();
     }
 
-    // #62 T5, #141: on a phone the "Right now" column takes no width even unhidden, and the main column takes the whole grid;
-    // on desktop with no rail the main column takes the whole grid, 1200px at most
+    // #62 T5, #191: on a phone Right now and the main column take the whole grid; on desktop with nothing in the side column
+    // (the seed has no events) the main column takes the whole grid, 1200px at most
     {
       const p = await open("home");
       await p.waitForSelector("#home .card[data-article]", { timeout: 5000 }).catch(() => {});
       if (width === 375) {
         const { grid, main, rail } = await homeColumns(p, true);
-        ok(rail.width === 0 && main.width > 0 && Math.abs(main.width - grid.width) <= 1, `${label}: even unhidden, the Right now column takes no width and the main column takes the whole grid`, JSON.stringify({ grid, main, rail }));
+        ok(main.width > 0 && Math.abs(rail.width - grid.width) <= 1 && Math.abs(main.width - grid.width) <= 1, `${label}: Right now and the main column take the whole grid`, JSON.stringify({ grid, main, rail }));
       }
       if (width === 1280) {
         const { grid, main, rail } = await homeColumns(p, false);
@@ -1571,7 +1535,7 @@ try {
     }
   }
 
-  // #62 T5 and T6 at the 1024px breakpoint, and #141: beside the main column at 1024px; at 1023px not shown at all
+  // #62 T5 and T6 at the 1024px breakpoint: Right now is beside the main column at 1024px, and first in it at 1023px (#191)
   {
     const openAt = async (width, hash) => {
       const p = await browser.newPage();
@@ -1584,13 +1548,12 @@ try {
       return p;
     };
 
-    // #141 at 1023: one pixel under the breakpoint "Right now" isn't shown; even unhidden it takes no width, and the main
-    // column takes the whole grid
+    // At 1023, one pixel under the breakpoint, there is one column and Right now takes all of it
     {
       const p = await openAt(1023, "home");
       await p.waitForSelector("#home .card[data-article]", { timeout: 5000 }).catch(() => {});
       const { grid, main, rail } = await homeColumns(p, true);
-      ok(rail.width === 0 && main.width > 0 && Math.abs(main.width - grid.width) <= 1, "1023: even unhidden, the Right now column takes no width and the main column takes the whole grid", JSON.stringify({ grid, main, rail }));
+      ok(main.width > 0 && Math.abs(rail.width - grid.width) <= 1 && Math.abs(main.width - grid.width) <= 1, "1023: Right now and the main column take the whole grid", JSON.stringify({ grid, main, rail }));
       await p.close();
     }
 
@@ -1618,7 +1581,7 @@ try {
       await p.close();
     }
 
-    // #141: Home has no tabs at any width, and "Right now" shows only from 1024px up; #64: Developing is a swipe row below
+    // #141: Home has no tabs at any width, and "Right now" shows at every one (#191); #64: Developing is a swipe row below
     // 760px and a grid from 760px (tested at 759 and 761, never at exactly 760)
     for (const w of [759, 761, 1023, 1024]) {
       const p = await openAt(w, "home");
@@ -1631,7 +1594,7 @@ try {
     }
 
     // #130: every Latest card is the same height at 760px and 1024px too, as at 375px and 1280px in the loop above.
-    // #141: and at exactly 760, Home has no tabs and no "Right now" column
+    // #141: and at exactly 760, Home has no tabs and one column
     for (const w of [760, 1024]) {
       const p = await openAt(w, "home");
       await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
@@ -1640,6 +1603,360 @@ try {
       ok(sameHeights(h), `${w}: every Latest card is the same height, 1-line and 2-line headlines alike`, heightsText(h));
       if (w === 760) await checkNoTabs(p, "760", w);
       await p.close();
+    }
+  }
+
+  // #191: Home's layout, its library events and what it keeps through a redraw, on stubbed answers and a stubbed clock, so
+  // nothing here depends on the hour or day it runs. The page's clock starts at 11 a.m. on Thursday, Dec. 17, 2026 in Halifax
+  // and runs on from there; e2eSkip(ms) moves it forward.
+  {
+    const AT = Date.parse("2026-12-17T15:00:00Z"), DAY = "2026-12-17";
+    const at = hours => new Date(AT - hours * 36e5).toISOString();
+    const fakeClock = start => {
+      const Real = Date, t0 = performance.now();
+      let skip = 0;
+      window.e2eSkip = ms => { skip += ms; };
+      const ms = () => start + performance.now() - t0 + skip;
+      window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(ms()); } static now() { return ms(); } };
+    };
+    const article = (id, stage, hours, more = {}) => ({ id, kind: "article", stage, section: "City Hall", area: "Halifax", headline: `Story ${id}`, dek: "A dek", publishedAt: at(hours), version: 1, likes: { count: 0, mine: false }, comments: { count: 0 }, ...more });
+    const notice = (id, hours, more = {}) => ({ id, kind: "notice", stage: "developing", section: "City Hall", headline: `Notice ${id}`, publishedAt: at(hours), version: 1, ...more });
+    const event = (id, startLocal, endLocal, more = {}) => ({ id, title: `Event ${id}`, url: `https://halifax.bibliocommons.com/events/${id}`, start: "", end: "", startLocal, endLocal, place: "Halifax Central Library", room: "", city: "Halifax",
+      audiences: [], types: [], image: null, featured: false, highlight: false, cancelled: false, virtual: false, registration: null, summary: "", ...more });
+    const SETTLED = [...Array(10)].map((_, i) => article(`s${i}`, "archived", 10 + i));
+    const FULL = {
+      stories: [article("d1", "developing", 1), article("d2", "developing", 2), ...SETTLED.slice(0, 9),
+        // The oldest, but the last to change, so it comes first
+        article("s9", "archived", 200, { version: 2, lastUpdate: at(0.5) }),
+        notice("n5", 5), notice("n3", 3), notice("n4", 4), notice("n6", 6),
+        notice("old", 8 * 24), notice("replaced", 1, { supersededBy: "n3" }), notice("lifted", 1, { statusLabel: "Lifted" }), notice("fire", 1, { section: "Fire and Emergency" }), notice("fire2", 2, { section: "Fire and Emergency" })],
+      alerts: { updatedAt: at(0), items: [{ cat: "Weather", kind: "Watch", title: "Rainfall watch in effect", detail: "", until: "", url: "https://weather.gc.ca/", publishedAt: at(1) }] },
+      weather: { observedAt: at(0.2), condition: "Light freezing drizzle", tempC: -12, feelsLikeC: -20, icon: "rain", night: false, url: "https://weather.gc.ca/" },
+      events: [event("under-way", `${DAY}T10:00`, `${DAY}T16:00`, { registration: "required" }), event("all-day", DAY, DAY), event("evening", `${DAY}T18:30`, `${DAY}T19:30`, { registration: "full", virtual: true }),
+        event("cancelled", `${DAY}T11:30`, `${DAY}T12:30`, { cancelled: true }), event("noon", `${DAY}T12:00`, `${DAY}T13:00`), event("ended", `${DAY}T09:00`, `${DAY}T10:30`), event("friday", "2026-12-18T10:00", "2026-12-18T11:00"),
+        event("sat-all-day", "2026-12-19", "2026-12-19"), event("saturday", "2026-12-19T14:00", "2026-12-19T15:00")],
+    };
+    // Opens the site with each API answer stubbed: a value, "fail" (a 500), "hang" (never answered), or { after: ms, value }.
+    // files swaps in other contents for the site's own files, by path.
+    const openStub = async (width, data = FULL, { hash = "home", files = {}, before = null, timezone = null, height = width < 500 ? 812 : 900 } = {}) => {
+      const p = await browser.newPage();
+      p.e2eErrors = []; p.e2eAsked = { events: 0 }; p.e2eData = { ...data };
+      p.on("pageerror", e => { p.e2eErrors.push(e.message); errors.push(`${width} #${hash} (stubbed Home): ${e.message}`); });
+      await p.setViewport({ width, height, isMobile: width < 500, hasTouch: width < 500 });
+      await p.setBypassServiceWorker(true);
+      if (timezone) await p.emulateTimezone(timezone);
+      await p.evaluateOnNewDocument(fakeClock, AT);
+      if (before) await p.evaluateOnNewDocument(before);
+      await p.setRequestInterception(true);
+      p.on("request", async r => {
+        let path = "";
+        try { const u = new URL(r.url()); if (u.origin === B) path = u.pathname; } catch { /* not a URL: let it through */ }
+        // No web fonts, so a font arriving late can't move what these checks measure
+        if (/^https:\/\/fonts\./.test(r.url())) return r.abort().catch(() => {});
+        const name = path.replace("/api/", "");
+        if (path.startsWith("/api/") && name in FULL) {
+          if (name === "events") p.e2eAsked.events++;
+          let v = p.e2eData[name];
+          if (v?.after) { await wait(v.after); v = v.value; }
+          if (v === "hang") return;
+          const body = v === "fail" ? { error: "Down" } : name === "events" ? { events: v, sourceUrl: "https://halifax.bibliocommons.com/v2/events", updatedAt: at(1) } : { [name]: v };
+          return r.respond({ status: v === "fail" ? 500 : 200, contentType: "application/json", body: JSON.stringify(body) }).catch(() => {});
+        }
+        if (path in files) return r.respond({ status: 200, contentType: path === "/" ? "text/html; charset=utf-8" : path.endsWith(".css") ? "text/css" : "text/javascript", body: files[path] }).catch(() => {});
+        r.continue().catch(() => {});
+      });
+      await p.goto(`${B}/#${hash}`, { waitUntil: "load" });
+      return p;
+    };
+    const until = (p, fn, ...args) => p.waitForFunction(fn, { timeout: 8000 }, ...args).then(() => "", () => "timed out waiting");
+    const todayIs = (p, shown) => until(p, want => document.getElementById("todaySec").hidden !== want && !document.getElementById("feedSec").hidden, shown);
+    const readToday = p => p.evaluate(() => ({ hidden: document.getElementById("todaySec").hidden, head: document.getElementById("todayH").textContent.trim(), note: document.querySelector("#todaySec .sec-note").textContent,
+      rows: [...document.querySelectorAll("#today .event-row")].map(a => ({ when: a.querySelector(".when").textContent, title: a.querySelector(".tt").textContent, where: a.querySelector(".where > span")?.textContent ?? "", flags: [...a.querySelectorAll(".ev-flag")].map(f => f.textContent).join(", "), href: a.href, target: a.target, rel: a.rel })) }));
+    const whens = t => `${t.hidden ? "hidden" : t.head}: ${t.rows.map(r => `${r.title.replace("Event ", "")} ${r.when}`).join("; ")}`;
+    // Runs fn in the page with its own S, renderHome and renderBanners. Sent as text, since fn can't be passed as an argument
+    const withHome = async (p, fn) => {
+      await p.evaluate(async () => {
+        const [{ S }, { renderHome, renderBanners }] = await Promise.all([import(`${location.origin}/app.js`), import(`${location.origin}/views/home.js`)]);
+        window.e2eHome = { S, renderHome, renderBanners };
+      });
+      return p.evaluate(`(${fn})(window.e2eHome)`);
+    };
+    const layout = p => p.evaluate(() => {
+      const ids = ["homeRail", "pinsSec", "todaySec", "feedSec", "endSec"], box = e => e.getBoundingClientRect();
+      const secs = [...document.querySelectorAll("#home .home-sec")].filter(e => !e.hidden).map(e => ({ id: e.id, top: box(e).top, bottom: box(e).bottom, left: box(e).left, width: box(e).width }));
+      const gaps = [];
+      for (let i = 1; i < secs.length; i++) if (Math.abs(secs[i].left - secs[i - 1].left) < 1) gaps.push(Math.round(secs[i].top - secs[i - 1].bottom));
+      // Everything Tab reaches, in the order it does (nothing here sets a tab order of its own), as column, top and left
+      const stops = [...document.querySelectorAll("#home a[href], #home button")].filter(e => box(e).width > 0 && !e.closest("#pins"));
+      const side = document.getElementById("homeSide").contains.bind(document.getElementById("homeSide"));
+      let seen = true;
+      for (let i = 1; i < stops.length; i++) {
+        const a = stops[i - 1], b = stops[i];
+        if (a.closest(".home-sec") === b.closest(".home-sec") ? box(b).bottom < box(a).top : side(a) === side(b) ? box(b).top < box(a).bottom - 13 : side(a)) seen = false;
+      }
+      return { order: secs.map(s => s.id).join(" "), secs, gaps, seen, stops: stops.length, tabindex: document.querySelectorAll('#home [tabindex]:not([tabindex="0"])').length, wide: document.documentElement.scrollWidth > innerWidth, missing: ids.filter(id => !secs.some(s => s.id === id)) };
+    });
+    const ONE = "homeRail pinsSec todaySec feedSec endSec", TWO = "pinsSec feedSec endSec homeRail todaySec";
+
+    // Criterion 1: the order at each width, in the page as on the screen; even gaps; nothing sideways
+    for (const w of [320, 375, 800, 1024, 1280]) {
+      const p = await openStub(w);
+      const why = await todayIs(p, true), l = await layout(p), two = w >= 1024;
+      ok(!why && l.order === (two ? TWO : ONE) && l.seen && l.stops > 15 && l.tabindex === 0, `${w}: Home's blocks are in order, and Tab goes through them as they're seen`, why || `${l.order}; ${l.stops} stops, ${l.seen ? "as seen" : "out of order"}`);
+      const side = l.secs.filter(s => s.id === "homeRail" || s.id === "todaySec"), main = l.secs.filter(s => !side.includes(s));
+      const columns = two ? side.every(s => Math.abs(s.width - 320) <= 1 && s.left >= main[0].left + main[0].width) && Math.abs((side[0]?.top ?? -9) - (main[0]?.top ?? 9)) <= 1 : l.secs.every(s => Math.abs(s.left - l.secs[0].left) < 1);
+      // 36px apart; 30px below the swipe row, whose own 6px of padding makes up the rest
+      ok(columns && l.gaps.length === (two ? 3 : 4) && l.gaps.every(g => g === 36 || (w < 760 && g === 30)) && !l.wide, `${w}: ${two ? "two columns, Right now and Today in the 320px one" : "one column"}, with no holes and no sideways scroll`, JSON.stringify({ gaps: l.gaps, wide: l.wide, columns }));
+      if (w === 375 || w === 1280) {
+        // Criterion 2: the weather row, and current notices only, never the bar's, newest first
+        const rail = await p.evaluate(() => {
+          const row = document.querySelector("#railBody .wx-row"), b = e => e.getBoundingClientRect();
+          return { ids: [...document.querySelectorAll("#railBody [data-article]")].map(a => a.dataset.article).join(" "), bar: document.getElementById("abars").innerText, one: b(row.querySelector(".tt")).left >= b(row.querySelector(".pill")).right && b(row.querySelector(".stamp")).left >= b(row.querySelector(".tt")).right - 1, height: b(row).height };
+        });
+        ok(rail.ids === "n3 n4 n5" && rail.bar.includes("Notice fire"), `${w}: Right now has the three newest current notices, none old, replaced, lifted or in the alert bar`, rail.ids);
+        if (w === 375) ok(rail.one && rail.height >= 44 && rail.height < 70, `${w}: the weather is one compact row`, JSON.stringify(rail));
+        // Criterion 3: Latest is eight settled articles, the last to change first
+        const feed = await p.evaluate(() => ({ ids: [...document.querySelectorAll("#feed .lc-open")].map(b => b.dataset.article).join(" "), first: document.querySelector("#feed .lc-stamp").textContent }));
+        ok(feed.ids === "s9 s0 s1 s2 s3 s4 s5 s6" && feed.first.startsWith("Updated "), `${w}: Latest is at most eight settled articles, the most recently changed first`, `${feed.ids}; ${feed.first}`);
+        // Criterion 4: today's events, as they are at 11 a.m.
+        const t = await readToday(p);
+        ok(whens(t) === "Today in Halifax: noon noon; evening 6:30 p.m.; under-way Until 4 p.m." && t.rows.every(r => r.where === "Halifax Central Library"), `${w}: today's events are those still to start, then those under way, each with its time and place`, whens(t));
+        ok(t.rows.map(r => r.flags).join(" | ") === " | Full, Online | Registration required", `${w}: events say when they're full, online or need registration`, t.rows.map(r => r.flags).join(" | "));
+        ok(/Halifax Public Libraries/.test(t.note) && t.rows.every(r => r.href.startsWith("https://halifax.bibliocommons.com/events/") && r.target === "_blank" && r.rel === "noopener"), `${w}: the events name the library, and open its page in a new tab`, t.note);
+        // Criterion 6: the end
+        const end = await p.evaluate(() => ({ head: document.getElementById("endH").textContent, links: [...document.querySelectorAll("#endSec a")].map(a => ({ go: a.dataset.go, w: a.getBoundingClientRect().width, h: a.getBoundingClientRect().height })), last: document.querySelector(".home-main").lastElementChild.id }));
+        ok(end.head === "You're caught up" && end.links.map(a => a.go).join(" ") === "articles notices events transit" && end.links.every(a => a.w >= 44 && a.h >= 44) && end.last === "endSec", `${w}: Home ends with You're caught up and four 44px links`, JSON.stringify(end));
+        const why2 = (await tryClick(p, '#todaySec a.more[data-go="events"]')) || await until(p, () => document.getElementById("events")?.hidden === false);
+        ok(!why2, `${w}: All events opens the Events tab`, why2);
+        // Criterion 5: all day on the Events tab, closed and open
+        await until(p, () => !!document.querySelector('#events .ev-line[data-open^="all-day"]'));
+        const day = await p.evaluate(() => {
+          const line = () => document.querySelector('#events .ev-line[data-open^="all-day"]');
+          const closed = line()?.querySelector(".ev-time")?.textContent ?? "";
+          line()?.click();
+          return { closed, open: document.querySelector("#events .ev-when")?.textContent ?? "", midnight: document.getElementById("events").textContent.includes("12 a.m.") };
+        });
+        ok(day.closed === "All day" && /, all day$/.test(day.open) && !day.midnight, `${w}: an all-day event says All day on the Events tab, never 12 a.m.`, JSON.stringify(day));
+      }
+      await p.close();
+    }
+
+    // Criterion 1: crossing 1024px moves the blocks, and what had focus keeps it. Both widths are desktop ones, as a change
+    // to or from a phone's viewport reloads the page
+    {
+      const p = await openStub(1000);
+      let why = await todayIs(p, true);
+      await p.evaluate(() => document.querySelector("#todaySec a.more").focus());
+      const orders = [];
+      for (const w of [1280, 1000]) {
+        await p.setViewport({ width: w, height: 900 });
+        why = why || await until(p, n => innerWidth === n && document.getElementById("homeSide").contains(document.getElementById("todaySec")) === (n >= 1024), w);
+        orders.push(`${(await layout(p)).order}${await p.evaluate(() => document.activeElement === document.querySelector("#todaySec a.more")) ? "" : " (focus lost)"}`);
+      }
+      ok(!why && orders.join(" | ") === `${TWO} | ${ONE}`, "Home: crossing 1024px and back puts the blocks in order and keeps focus", why || orders.join(" | "));
+      await p.close();
+    }
+
+    // Criterion 1: blocks arriving one by one on a phone, with nothing developing, so Latest is on the first screen. Once
+    // stories show, nothing above or among them moves, though the weather comes late and the events last
+    {
+      const p = await openStub(375, { ...FULL, stories: SETTLED.slice(0, 3), alerts: { after: 200, value: { items: [] } }, weather: { after: 250, value: FULL.weather }, events: { after: 1500, value: FULL.events } }, { before: () => {
+        window.e2eTops = [];
+        const look = () => { const f = document.getElementById("feedSec"); if (f && !f.hidden) window.e2eTops.push(Math.round(f.getBoundingClientRect().top + scrollY)); requestAnimationFrame(look); };
+        requestAnimationFrame(look);
+      } });
+      const answered = await p.waitForResponse(r => r.url() === `${B}/api/events`, { timeout: 8000 }).then(() => "", () => "no events answer");
+      await wait(400); // deliberate: time for the late events to show, if they were going to
+      const got = await p.evaluate(() => ({ tops: [...new Set(window.e2eTops)], weather: !!document.querySelector("#railBody .wx-row"), today: !document.getElementById("todaySec").hidden, inView: document.getElementById("feedSec").getBoundingClientRect().top < innerHeight }));
+      ok(!answered && got.tops.length === 1 && got.weather && got.inView && !got.today, "Home: on a phone, Latest never moves once it shows, while late weather and events arrive", answered || JSON.stringify(got));
+      await p.evaluate(() => { location.hash = "#articles"; });
+      await until(p, () => document.getElementById("articles").hidden === false);
+      await p.evaluate(() => { location.hash = "#home"; });
+      const why = await todayIs(p, true);
+      ok(!why, "Home: events that came too late to show without moving Latest show the next time Home opens", why);
+      await p.close();
+    }
+
+    // Late events while the page is out of sight: not for someone part way down, who would come back to a moved page; yes
+    // for someone at the top
+    {
+      const p = await openStub(375, { ...FULL, stories: SETTLED, events: { after: 1500, value: FULL.events } });
+      let why = await until(p, () => !document.getElementById("feedSec").hidden);
+      await p.waitForResponse(r => r.url() === `${B}/api/events`, { timeout: 8000 }).catch(() => {});
+      await wait(300); // deliberate: time for the late events to show, if they were going to
+      const away = y => p.evaluate(top => {
+        scrollTo({ top, behavior: "instant" });
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+        document.dispatchEvent(new Event("visibilitychange"));
+        delete document.hidden;
+        return { y: scrollY, today: !document.getElementById("todaySec").hidden };
+      }, y);
+      const down = await away(120), top = await away(0);
+      ok(!why && down.y > 0 && !down.today && top.today, "Home: late events don't move the page under someone who looked away part way down", why || JSON.stringify({ down, top }));
+      await p.close();
+    }
+
+    // Coming to Home from another page that already has the stories never shows Loading, however slow the weather is
+    {
+      const p = await openStub(375, { ...FULL, weather: "hang", events: "hang" }, { hash: "articles" });
+      let why = await until(p, () => !!document.querySelector("#artCards .card"));
+      const first = await withHome(p, () => { location.hash = "#home"; return new Promise(r => addEventListener("hashchange", () => setTimeout(() => r({ pins: document.querySelectorAll("#pins .card").length, feed: !document.getElementById("feedSec").hidden })), { once: true })); });
+      ok(!why && first.pins === 2 && first.feed, "Home: coming from another page, it opens at once", why || JSON.stringify(first));
+      await p.close();
+    }
+
+    // Each live condition is told once: the newest outage notice, and none of our weather notices beside Environment Canada's
+    {
+      const stories = [notice("ns-power-outages-2026-12-17", 1), notice("ns-power-outages-2026-12-16", 3), notice("weather-yellow-warning-wind-2026-12-17", 2), notice("n5", 5)];
+      for (const [what, alerts, want] of [["Environment Canada's list", FULL.alerts, "ns-power-outages-2026-12-17 n5"], ["no word from Environment Canada", "fail", "ns-power-outages-2026-12-17 weather-yellow-warning-wind-2026-12-17 n5"]]) {
+        const p = await openStub(375, { ...FULL, stories, alerts });
+        const why = await until(p, () => !!document.querySelector("#homeRail:not([hidden]) #railBody [data-article]"));
+        const ids = await p.evaluate(() => [...document.querySelectorAll("#railBody [data-article], #abars [data-article]")].map(a => a.dataset.article).join(" "));
+        ok(!why && ids === want, `Home: with ${what}, outages and weather are each told once`, why || ids);
+        await p.close();
+      }
+    }
+
+    // Criterion 2: nothing current, said honestly
+    for (const [what, data, want] of [["nothing at all", { stories: [notice("old", 8 * 24)], alerts: { items: [] } }, "No current notices."], ["an urgent one in the bar", { stories: [notice("fire", 1, { section: "Fire and Emergency" })], alerts: { items: [] } }, "No other current notices."]]) {
+      const p = await openStub(375, { ...FULL, ...data });
+      const why = await until(p, () => !!document.querySelector("#railBody .msg"));
+      const got = await p.evaluate(() => ({ msg: document.querySelector("#railBody .msg")?.textContent ?? "", rows: document.querySelectorAll("#railBody [data-article]").length, more: !!document.querySelector('#railBody a.more[data-go="notices"]') }));
+      ok(!why && got.msg === want && got.rows === 0 && got.more, `Home: with ${what}, Right now says ${want}`, why || JSON.stringify(got));
+      await p.close();
+    }
+
+    // Criterion 4: Halifax's day, not the device's: on a device set to Tokyo, then either side of Halifax midnight
+    {
+      const p = await openStub(375, FULL, { timezone: "Asia/Tokyo" });
+      const why = await todayIs(p, true), got = [whens(await readToday(p))];
+      for (const min of [12 * 60 + 58, 4]) got.push(whens(await withHome(p, `({ renderHome }) => { window.e2eSkip(${min} * 60000); renderHome(); }`).then(() => readToday(p))));
+      ok(!why && got.join(" | ") === "Today in Halifax: noon noon; evening 6:30 p.m.; under-way Until 4 p.m. | Today in Halifax: all-day All day | Today in Halifax: friday 10 a.m.", "Home: today is Halifax's, wherever the device is, and changes at midnight there", why || got.join(" | "));
+      await p.close();
+    }
+
+    // Criterion 4: events end while the page is open, all-day ones come last, and with none left today it says Coming up.
+    // Then at most one request in 10 minutes, and only while Home shows.
+    {
+      const p = await openStub(375);
+      let why = await todayIs(p, true);
+      const at3 = await withHome(p, ({ renderHome }) => { window.e2eSkip(4 * 36e5); renderHome(); }).then(() => readToday(p));
+      const at4 = await withHome(p, ({ renderHome }) => { window.e2eSkip(36e5); renderHome(); }).then(() => readToday(p));
+      ok(!why && whens(at3) === "Today in Halifax: evening 6:30 p.m.; under-way Until 4 p.m.; all-day All day" && whens(at4) === "Today in Halifax: evening 6:30 p.m.; all-day All day", "Home: events that end drop off, and all-day ones come last", why || `${whens(at3)} | ${whens(at4)}`);
+      const none = await withHome(p, ({ S, renderHome }) => { S.events = S.events.filter(e => e.id !== "all-day"); window.e2eSkip(4 * 36e5); renderHome(); }).then(() => readToday(p));
+      ok(whens(none) === "Coming up: friday Fri, Dec. 18, 10 a.m.; saturday Sat, Dec. 19, 2 p.m.; sat-all-day Sat, Dec. 19, all day", "Home: with none left today it says Coming up, and gives each event's day", whens(none));
+      const odd = await withHome(p, ({ S, renderHome }) => {
+        S.events = [{ id: "x", title: "<b>x</b>", url: "javascript:alert(1)", startLocal: "2026-12-18T10:00", endLocal: "", place: '"><i>p</i>' }, { id: "y", title: "y", url: "http://example.com/", startLocal: "2026-12-18T11:00" }, null, { id: "z", title: "z" }];
+        renderHome();
+        return { links: [...document.querySelectorAll("#today a")].map(a => a.href), tags: document.querySelectorAll("#today b, #today i").length, title: document.querySelector("#today .tt").textContent };
+      });
+      ok(odd.links.length === 2 && odd.links.every(h => h.startsWith("https://halifax.bibliocommons.com/")) && odd.tags === 0 && odd.title === "<b>x</b>", "Home: an event's words are shown as text, and only https links are used", JSON.stringify(odd));
+      await p.close();
+
+      const a = await openStub(375, FULL, { hash: "articles" });
+      await until(a, () => !!document.querySelector("#articles [data-article]"));
+      const away = a.e2eAsked.events;
+      const visit = async hash => { await a.evaluate(h => { location.hash = h; }, `#${hash}`); await until(a, h => document.getElementById(h).hidden === false, hash); };
+      await visit("home"); why = await todayIs(a, true);
+      await visit("articles"); await visit("home");
+      const twice = a.e2eAsked.events;
+      await a.evaluate(() => window.e2eSkip(11 * 60000));
+      await visit("articles"); await visit("home");
+      for (let i = 0; i < 20 && a.e2eAsked.events < 2; i++) await wait(100);
+      ok(!why && away === 0 && twice === 1 && a.e2eAsked.events === 2, "Home: events are asked for only when Home shows, and again only after 10 minutes", why || `${away}, ${twice}, ${a.e2eAsked.events}`);
+      await a.close();
+    }
+    for (const [what, events] of [["no events", []], ["a failed request", "fail"], ["a request never answered", "hang"]]) {
+      const p = await openStub(375, { ...FULL, events });
+      const why = await until(p, () => !document.getElementById("feedSec").hidden && !document.getElementById("endSec").hidden);
+      ok(!why && (await readToday(p)).hidden, `Home: with ${what} the rest of Home shows and the events block stays hidden`, why);
+      await p.close();
+    }
+
+    // Criterion 6: the end waits for the stories
+    {
+      const p = await openStub(375, { ...FULL, stories: "hang" });
+      await until(p, () => !document.getElementById("hdrWx").hidden);
+      const got = await p.evaluate(() => ["endSec", "homeRail", "todaySec", "feedSec"].filter(id => !document.getElementById(id).hidden));
+      ok(!got.length, "Home: until stories load, You're caught up and the other blocks stay hidden", got.join(", "));
+      await p.close();
+    }
+
+    // Criterion 7 (#189): the bar isn't rebuilt for nothing, and what has focus keeps it through a redraw
+    {
+      const p = await openStub(1280);
+      let why = await todayIs(p, true);
+      const got = why ? {} : await withHome(p, ({ S, renderHome, renderBanners }) => {
+        const bar = document.getElementById("abars"), first = bar.firstElementChild, out = {};
+        renderBanners(); renderHome();
+        out.same = bar.firstElementChild === first;
+        out.toggle = ["Less", "+1 more"].map(text => { const b = document.getElementById("abarMore"); b.focus(); b.click(); const n = document.activeElement; return n.id === "abarMore" && n.textContent === text; });
+        const key = e => [e.className, e.dataset.article ?? e.dataset.like ?? e.dataset.keep ?? e.dataset.go].join("|");
+        out.lost = ["#abars a", "#railBody .wx-row", "#railBody a:not(.wx-row)", "#railBody [data-article]", "#railBody a.more", "#pins [data-article]", "#today a", "#feed .lc-open", "#feed .like"].filter(sel => {
+          const was = document.querySelector(sel), k = key(was);
+          was.focus();
+          S.stories = S.stories.map(s => ({ ...s, headline: `${s.headline}!` })); S.events = S.events.map(e => ({ ...e, title: `${e.title}!` }));
+          S.weather = { ...S.weather, condition: `${S.weather.condition}!` }; S.alerts = { items: S.alerts.items.map(a => ({ ...a, kind: `${a.kind}!` })) };
+          renderHome();
+          return was.isConnected || key(document.activeElement) !== k;
+        });
+        return out;
+      });
+      ok(!why && got.same, "Home: the alert bar isn't rebuilt when it says the same thing", why);
+      ok(!why && got.toggle?.every(Boolean), "Home: pressing +1 more, then Less, keeps focus on the button", why || JSON.stringify(got.toggle));
+      ok(!why && got.lost?.length === 0, "Home: a focused link or button keeps focus when its block is redrawn", why || got.lost?.join(", "));
+      await p.close();
+    }
+
+    // Criterion 8: right after a deploy, a reader can have the page from before it with these scripts. The old page is made
+    // from this one, with Home's blocks as they were before #191. (#191 was also checked against the real files from before
+    // it, both ways round, when it was made.)
+    {
+      const OLD_GRID = `<div class="home-grid"><div class="home-main" id="homeMain">
+        <section class="home-sec" id="pinsSec" hidden><div class="sec-head"><h2 class="live-h" id="pinsH">Developing</h2><span class="sec-count" id="pinsCount"></span></div><div class="cards" id="pins"></div></section>
+        <section class="home-sec" id="feedSec" hidden><div class="sec-head"><h2 id="feedH">Latest</h2></div><div class="feed" id="feed"></div><a class="more" href="#articles" data-go="articles">All articles</a></section></div>
+        <aside class="home-rail" id="homeRail" aria-labelledby="railH" hidden><div class="sec-head"><h2 id="railH">Right now</h2></div><div class="rail-body" id="railBody"></div></aside></div>`;
+      const mixes = [];
+      const page = readFileSync("public/index.html", "utf8");
+      const madeOld = page.replace(/<div class="home-grid">[\s\S]*?(?=\s*<\/section>\s*<section class="view wrap" id="events")/, OLD_GRID);
+      mixes.push(["the old page with the new scripts", { "/": madeOld }]);
+      ok(!madeOld.includes('id="endSec"') && madeOld.includes('id="feed"'), "Home: the stand-in old page really is without the new blocks");
+      for (const w of [375, 1280]) for (const [what, files] of mixes) {
+        const p = await openStub(w, FULL, { files });
+        const why = await until(p, () => document.querySelectorAll("#pins .card").length === 2 && document.querySelectorAll("#feed .latest-card").length > 0);
+        const wide = await p.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+        ok(!why && !p.e2eErrors.length && !wide, `${w}: ${what} shows Home, with no errors`, why || p.e2eErrors.join("; ") || (wide ? "it scrolls sideways" : ""));
+        await p.close();
+      }
+    }
+
+    // Criterion 9: offline, Home opens with the events saved on this device. The seed has none, so a saved answer is put
+    // where the service worker keeps them; the network is off for the worker too (see #142 below).
+    {
+      const ctx = await browser.createBrowserContext();
+      let worker = null, why = "", t = null;
+      try {
+        const p = await ctx.newPage();
+        p.on("pageerror", e => errors.push(`offline Home: ${e.message}`));
+        await p.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
+        await p.evaluateOnNewDocument(fakeClock, AT);
+        await p.goto(`${B}/#home`, { waitUntil: "load" });
+        why = await until(p, () => !!navigator.serviceWorker?.controller);
+        await p.goto(`${B}/?again#home`, { waitUntil: "load" }); // loaded through the worker, so its stories are saved
+        why = why || await until(p, () => !document.getElementById("feedSec").hidden);
+        await p.evaluate(async events => { await (await caches.open("th-v7-data")).put("/api/events", new Response(JSON.stringify({ events }), { headers: { "content-type": "application/json" } })); }, FULL.events);
+        const target = await ctx.waitForTarget(x => x.type() === "service_worker" && x.url() === `${B}/sw.js`, { timeout: 5000 });
+        worker = await target.createCDPSession();
+        await worker.send("Network.enable");
+        await worker.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+        await p.setOfflineMode(true);
+        await p.goto(`${B}/?offline#home`, { waitUntil: "load" });
+        why = why || await todayIs(p, true);
+        t = await readToday(p);
+      } catch (e) { why = why || String(e?.message ?? e).split("\n")[0]; }
+      ok(!why && whens(t) === "Today in Halifax: noon noon; evening 6:30 p.m.; under-way Until 4 p.m.", "Home: offline, it opens with the stories and events saved on this device", why || whens(t));
+      await worker?.detach().catch(() => {});
+      await ctx.close().catch(() => {});
     }
   }
 

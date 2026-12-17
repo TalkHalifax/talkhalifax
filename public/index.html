@@ -43,23 +43,42 @@
 
 <main>
   <section class="view wrap" id="home">
-    <h1 class="sr">Developing and latest stories</h1>
+    <h1 class="sr">Home</h1>
+    <!-- One section per block of Home (BLOCKS in views/home.js), in the phone's order, each hidden until Home fills it.
+         From 1024px up Home moves Right now and Today into #homeSide, so what's read and focused next is what's seen next -->
     <div class="home-grid">
       <div class="home-main" id="homeMain">
+        <section class="home-sec" id="homeRail" aria-labelledby="railH" hidden>
+          <div class="sec-head"><h2 id="railH">Right now</h2></div>
+          <div class="rail-body" id="railBody"></div>
+        </section>
         <section class="home-sec" id="pinsSec" hidden>
           <div class="sec-head"><h2 class="live-h" id="pinsH">Developing</h2><span class="sec-count" id="pinsCount"></span></div>
           <div class="cards" id="pins"></div>
+        </section>
+        <section class="home-sec" id="todaySec" aria-labelledby="todayH" hidden>
+          <div class="sec-head"><h2 id="todayH">Today in Halifax</h2></div>
+          <p class="sec-note">Halifax Public Libraries events only.</p>
+          <div class="feed" id="today"></div>
+          <a class="more" href="#events" data-go="events">All events</a>
         </section>
         <section class="home-sec" id="feedSec" hidden>
           <div class="sec-head"><h2 id="feedH">Latest</h2></div>
           <div class="feed" id="feed"></div>
           <a class="more" href="#articles" data-go="articles">All articles</a>
         </section>
+        <section class="home-sec" id="endSec" aria-labelledby="endH" hidden>
+          <div class="sec-head"><h2 id="endH">You're caught up</h2></div>
+          <p class="sec-note">That's everything on Home for now.</p>
+          <nav class="end-links" aria-label="More to see">
+            <a class="more" href="#articles" data-go="articles">Articles</a>
+            <a class="more" href="#notices" data-go="notices">Notices</a>
+            <a class="more" href="#events" data-go="events">Events</a>
+            <a class="more" href="#transit" data-go="transit">Transit</a>
+          </nav>
+        </section>
       </div>
-      <aside class="home-rail" id="homeRail" aria-labelledby="railH" hidden>
-        <div class="sec-head"><h2 id="railH">Right now</h2></div>
-        <div class="rail-body" id="railBody"></div>
-      </aside>
+      <div class="home-rail" id="homeSide"></div>
     </div>
   </section>
 
@@ -126,7 +145,7 @@
       <li>The editor can read the request logs, and so can tools the editor gives access to our Cloudflare account, including AI assistants used to run and check the site.</li>
       <li>Messages and comments are checked before they appear, by fixed rules and by an AI model that Cloudflare runs, to keep out slurs, threats, hate and personal details.</li>
       <li>The newsroom's AI journalist (Claude, made by Anthropic) can read recent chat messages to decide what to look into. It never quotes them or treats them as facts.</li>
-      <li>Services that run TalkHalifax handle data for us: Cloudflare hosts the site and its database, keeps the request logs and runs the sign-up bot check, which sees your IP address; Google handles Google sign-in; Telegram carries notes about reported posts to the editor. The Transit map loads its map library from unpkg and its map tiles from OpenFreeMap, which see your IP address like any website you visit; your location is used only if you tap the locate button, and only in your browser. The Events tab lists events from Halifax Public Libraries; its links take you to the library's site. Alerts travel through your browser's own push service, which sees the encrypted alert but can't read it.</li>
+      <li>Services that run TalkHalifax handle data for us: Cloudflare hosts the site and its database, keeps the request logs and runs the sign-up bot check, which sees your IP address; Google handles Google sign-in; Telegram carries notes about reported posts to the editor. The Transit map loads its map library from unpkg and its map tiles from OpenFreeMap, which see your IP address like any website you visit; your location is used only if you tap the locate button, and only in your browser. Home and the Events tab list events from Halifax Public Libraries; their links take you to the library's site. Alerts travel through your browser's own push service, which sees the encrypted alert but can't read it.</li>
       <li>We don't sell your data or share it with anyone else.</li>
     </ul>
 
@@ -144,7 +163,7 @@
       <li>Turn alerts off in the Alerts section of your profile (no account needed) and your alert address is deleted at once. If we can't be reached when you turn alerts off, the address is deleted the next time an alert finds it gone, or at the clean-up below. Blocking notifications in your browser stops them too; the address is deleted once your browser's push service tells us it's no longer valid, which we find out the next time we try to send it an alert. The address is also deleted after five alerts fail to reach it, with none reaching it in between (a failure counts only when that push service was working for that alert, meaning the alert reached at least one other address there and got through to at least half of the addresses it was sent to at that service, not counting addresses the service says no longer exist; so an outage or widespread trouble there doesn't count, and saving your choices or your browser renewing it starts that count again), or at our daily clean-up once 180 days pass without an alert reaching it, you saving your choices or your browser renewing it.</li>
       <li>Delete your account from your profile. Your messages and comments are erased, your likes are removed, your account is emptied, and you're signed out everywhere. Request logs aren't changed by this; they age out within 7 days.</li>
     </ul>
-    <p class="forum-foot">Last updated December 16, 2026.</p>
+    <p class="forum-foot">Last updated December 17, 2026.</p>
   </section>
 
 </main>
