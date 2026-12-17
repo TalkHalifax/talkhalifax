@@ -9,6 +9,7 @@ import { transit } from "./transit";
 import { events, ingestEvents } from "./events";
 import { pushApi } from "./push";
 import { CRON_JOBS } from "./routes/cron-jobs";
+import { device } from "./routes/device";
 import { meRoutes } from "./routes/me";
 import { storyRoutes } from "./routes/stories";
 import { userRoutes } from "./routes/users";
@@ -33,6 +34,7 @@ async function api(req: Request, env: Env, url: URL, ctx: ExecutionContext): Pro
   if (path.startsWith("/api/transit/")) return transit(path);
   if (path === "/api/events") return events(env);
   if (path === "/api/events/ingest") return ingestEvents(req, env);
+  if (path === "/api/device/v1") return device(req, env, ctx);
   if (path === "/api/push" || path.startsWith("/api/push/")) return pushApi(req, env, url);
 
   // The newsroom (Claude) publishes and updates stories here, with its own token
