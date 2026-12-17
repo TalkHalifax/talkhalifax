@@ -37,6 +37,8 @@ function ago(t) {
 const S = {
   me: null, meKnown: false, providers: {}, stories: null, full: {}, weather: null, alerts: null, offline: false,
   sort: "active", current: "home", article: null, user: null, userFrom: null, users: {},
+  events: null, // the library's events, for Home
+  answered: {}, // which of stories, alerts and weather have answered or failed at least once: Home waits briefly for them
 };
 const reported = new Set(); // messages and comments this person has reported
 
@@ -233,6 +235,7 @@ function renderHeaderWeather() {
 }
 async function loadWeather() {
   try { S.weather = (await getJSON("/api/weather")).weather; } catch (e) {}
+  S.answered.weather = true;
   renderHeaderWeather();
   if (S.current === "home") renderBanners();
 }
@@ -262,7 +265,7 @@ function show(v) {
   if (v === "profile") $("#meBtn").setAttribute("aria-current", "page"); else $("#meBtn").removeAttribute("aria-current");
   document.querySelectorAll(".hnav [data-go], .tabbar [data-go]").forEach(b => { if (b.dataset.go === v) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   try { history.replaceState(null, "", "#" + hashOf(v)); } catch (e) {}
-  if (v === "article") renderArticle(); else if (v === "user") renderUser(); else if (v === "reset") renderReset(); else if (v === "privacy") {} else if (v === "transit") openTransit(); else if (v === "events") openEvents(); else if (v === "profile") renderProfile(); else if (v === "articles") renderArticles(); else if (v === "notices") renderNotices(); else renderHome();
+  if (v === "article") renderArticle(); else if (v === "user") renderUser(); else if (v === "reset") renderReset(); else if (v === "privacy") {} else if (v === "transit") openTransit(); else if (v === "events") openEvents(); else if (v === "profile") renderProfile(); else if (v === "articles") renderArticles(); else if (v === "notices") renderNotices(); else { renderHome(); loadEvents(); }
   applyChatState();
   // The profile can redraw once sign-in state loads, so keep landing on Alerts for a moment after the request
   if (toAlerts) { alertsScrollUntil = Date.now() + 2500; setTimeout(scrollToAlerts, 60); }
@@ -274,7 +277,7 @@ function openTransit() {
   transitScript.then(() => { if (S.current === "transit") window.THTransit.open($("#transit"), S.transitRoute || ""); })
     .catch(() => { $("#transit").innerHTML = `<div class="msg">The transit map couldn't load. Check your connection and try again.</div>`; });
 }
-// Events and alerts live in their own scripts too, loaded the first time they're needed
+// Events and alerts live in their own scripts too, loaded the first time they're needed (events.js also with Home's events)
 const scripts = {};
 const lazy = src => scripts[src] ||= new Promise((res, rej) => {
   const s = document.createElement("script"); s.src = src; s.onload = res;
@@ -315,7 +318,7 @@ window.addEventListener("hashchange", () => { const h = location.hash.slice(1); 
 // Home-screen web apps on iOS have no browser reload, so pulling down from the top refreshes the current view.
 // In a normal browser tab the browser's own pull-to-refresh already does this, so it stays off there.
 async function refreshView() {
-  if (S.current === "home") return Promise.all([loadStories(), loadAlerts()]);
+  if (S.current === "home") { loadEvents(true); return Promise.all([loadStories(), loadAlerts()]); } // nothing waits for the events
   if (S.current === "articles") return loadStories();
   if (S.current === "notices") return Promise.all([loadStories(), loadAlerts()]);
   if (S.current === "profile") return loadMe();
@@ -393,13 +396,29 @@ setHdr(); if (window.ResizeObserver) new ResizeObserver(setHdr).observe(hdr);
 async function loadStories() {
   try { S.stories = (await getJSON("/api/stories")).stories; S.offline = false; }
   catch (e) { S.offline = !S.stories; }
+  S.answered.stories = true;
   renderUrgentMark();
   if (S.current === "home") renderHome(); else if (S.current === "articles") renderArticles(); else if (S.current === "notices") renderNotices();
 }
 async function loadAlerts() {
   try { S.alerts = (await getJSON("/api/alerts")).alerts || { items: [] }; } catch (e) {}
+  S.answered.alerts = true;
   renderUrgentMark();
   if (S.current === "home") renderBanners(); else if (S.current === "notices") renderNotices();
+}
+/** The library's events for Home, asked for only while Home shows and at most every 10 minutes, unless asked (pull to
+ *  refresh). events.js comes with them: Home uses its times, flags and links. If either fails, the last list stays. */
+const EVENTS_EVERY = 10 * 60000;
+let eventsAsked = 0, eventsMissed = false; // missed: the last try failed, or was made offline and got a saved copy
+async function loadEvents(asked = false) {
+  if (!asked && Date.now() - eventsAsked < EVENTS_EVERY) return;
+  eventsAsked = Date.now(); eventsMissed = !navigator.onLine;
+  try {
+    const [d] = await Promise.all([getJSON("/api/events"), lazy("/events.js")]);
+    S.events = Array.isArray(d.events) ? d.events : [];
+    if (asked) S.eventsNow = true; // the reader asked for what's new, so Home shows it wherever they are on the page
+  } catch (e) { eventsMissed = true; return; }
+  if (S.current === "home") renderHome();
 }
 async function loadMe() {
   try { const d = await getJSON("/api/me"); S.me = d.user; S.providers = d.providers; S.meKnown = true; } catch (e) {}
@@ -419,6 +438,8 @@ window.addEventListener("offline", net);
 window.addEventListener("online", () => {
   net(); showChatError("");
   loadStories(); loadAlerts();
+  if (eventsMissed) eventsAsked = 0;
+  if (S.current === "home") loadEvents();
   const a = S.current === "article" && S.full[S.article];
   if (a && a.kind === "article" && a.stage === "developing") { room.id = null; connectRoom(S.article); }
 });
@@ -481,7 +502,7 @@ if (shared) {
 show(shared ? "article-" + shared[1] : location.hash.slice(1) || "home");
 Promise.all([loadMe(), loadStories(), loadAlerts(), loadWeather()]);
 // Home numbers ("2 here now", message counts) refresh while the page is visible
-setInterval(() => { if (!document.hidden && (S.current === "home" || S.current === "articles" || S.current === "notices")) loadStories(); }, 20000);
+setInterval(() => { if (!document.hidden && (S.current === "home" || S.current === "articles" || S.current === "notices")) loadStories(); if (!document.hidden && S.current === "home") loadEvents(); }, 20000);
 // The tab bar's urgent mark shows on every page, so stories refresh everywhere now and then too
 setInterval(() => { if (!document.hidden) { loadStories(); loadAlerts(); loadWeather(); } }, 10 * 60000);
 

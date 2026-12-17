@@ -1,19 +1,18 @@
 import { $, esc, fmt, hm as fmtHm, shortDate as fmtShortDate, fullDate, S, tms, loadingMsg, reducedMotion, likeButton } from "../app.js";
-import { noticeType, noticeSeverity } from "./notices.js";
+import { allNotices, noticeType, noticeSeverity } from "./notices.js";
 
 // ---------- Home ----------
-// Home is the blocks in BLOCKS, at the end of this file: Urgent, Right now, Developing and Latest. Each has its own
-// section below, reads what it needs from S and fills its own region of index.html.
+// Home is the blocks in BLOCKS, at the end of this file: Urgent, Right now, Developing, Today, Latest and the end. Each has
+// its own section below, reads what it needs from S and fills its own region of index.html. Right after a deploy a reader
+// can have this script with the page from before it, so a block whose region isn't there does nothing.
 
 const VIEWER_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4.2" fill="currentColor"/><path d="M3.8 21c.9-4.2 4.2-6.6 8.2-6.6s7.3 2.4 8.2 6.6z" fill="currentColor"/></svg>';
 const BUBBLE_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5h16v10.5H9.5L5 20v-4H4z"/></svg>';
 
 const WEEK = 7 * 864e5;
-const FEED_MAX = 24;
-// Notice types left out of Latest: routine water repairs and road work crowded out the articles (#139); they still
-// show in the alert bar and on the Notices page
-const LATEST_SKIP_TYPES = ["Water", "Roads"];
+const LATEST_MAX = 8;
 const RAIL_NOTICES = 3;
+const TODAY_MAX = 3;
 const WX_MAX_AGE = 3 * 36e5; // matches WX_MAX_AGE in app.js, which doesn't export it: an old reading is worse than none
 
 // ---------- Shared by the blocks ----------
@@ -50,6 +49,17 @@ const changed = x => x.version > 1 && x.lastUpdate;
 const stampAt = x => (changed(x) ? x.lastUpdate : x.publishedAt);
 const stamp = x => { const w = when(stampAt(x)); return w ? (changed(x) ? "Updated " : "Published ") + w : ""; };
 
+/** What a link or button on Home is for, so it can be found again once its region is redrawn: a heart's or card's story, a
+ *  data-keep name (things that aren't stories), or the page it goes to. */
+const keyOf = el => el.dataset.like ? "like:" + el.dataset.like : el.dataset.article ? "story:" + el.dataset.article
+  : el.dataset.keep ? "keep:" + el.dataset.keep : el.dataset.go ? "go:" + el.dataset.go : "";
+/** Puts html in box. If something in it had focus and is still there after, it keeps focus, and the page doesn't scroll. */
+function setHTML(box, html) {
+  const had = document.activeElement, key = had && had !== box && box.contains(had) ? keyOf(had) : "";
+  box.innerHTML = html; box.dataset.html = html;
+  if (key) [...box.querySelectorAll("a, button")].find(el => keyOf(el) === key)?.focus({ preventScroll: true });
+}
+
 /** Swap in new cards, sliding the ones that moved, fading in new stories and fading out ones that left (moved to Articles). */
 function setCards(box, html) {
   if (box.dataset.html === html) return;
@@ -57,7 +67,7 @@ function setCards(box, html) {
   const animate = !reducedMotion() && box.offsetParent && typeof box.animate === "function";
   if (animate) box.querySelectorAll(".card[data-article]").forEach(el => old.set(el.dataset.article, { el, r: el.getBoundingClientRect() }));
   const boxR = box.getBoundingClientRect();
-  box.innerHTML = html; box.dataset.html = html;
+  setHTML(box, html);
   if (!animate || !old.size) return;
   const seen = new Set();
   box.querySelectorAll(".card[data-article]").forEach(el => {
@@ -85,7 +95,7 @@ function barItems() {
     if (!inBar(a)) continue;
     const until = valid(a.until) ? `Until ${shortDate(a.until)}, ${hm(a.until)}` : "";
     items.push({ rank: 0, label: "Weather · Warning",
-      title: a.title, meta: until, at: tms(a.publishedAt), link: `href="${esc(a.url)}" target="_blank" rel="noopener"` });
+      title: a.title, meta: until, at: tms(a.publishedAt), link: `href="${esc(a.url)}" target="_blank" rel="noopener" data-keep="${esc("warning:" + a.title)}"` });
   }
   for (const n of urgentNotices()) {
     items.push({ rank: 1, label: noticeLabel(n),
@@ -96,29 +106,33 @@ function barItems() {
 }
 
 /** Banners pinned under the header on Home, for urgent things only: weather warnings, then urgent city notices.
- *  Everything else is on the Notices page. The bar sits in the header, outside #home, so it hides itself on other views. */
+ *  Everything else is on the Notices page. The bar sits in the header, outside #home, so it hides itself on other views.
+ *  With nothing new to say it's left alone, so a screen reader or a tap in progress isn't interrupted. */
 function drawUrgent() {
   const items = barItems();
   const el = $("#abars");
   el.hidden = S.current !== "home" || !items.length;
-  if (el.hidden) { el.innerHTML = ""; return; }
+  if (el.hidden) { setHTML(el, ""); return; }
   const shown = S.allBanners ? items : items.slice(0, 1);
   // The first banner carries the toggle for the rest, so a stack costs no extra row when collapsed
-  const toggle = items.length > 1 ? `<button type="button" class="abar-tog" id="abarMore" aria-expanded="${!!S.allBanners}">${S.allBanners ? "Less" : `+${items.length - 1} more`}</button>` : "";
+  const toggle = items.length > 1 ? `<button type="button" class="abar-tog" id="abarMore" data-keep="more" aria-expanded="${!!S.allBanners}">${S.allBanners ? "Less" : `+${items.length - 1} more`}</button>` : "";
   // Both banner kinds use the default warn band
-  el.innerHTML = shown.map((b, i) => `<div class="abar"><div class="wrap abar-row"><a class="abar-in" ${b.link}>
+  const html = shown.map((b, i) => `<div class="abar"><div class="wrap abar-row"><a class="abar-in" ${b.link}>
       <span class="abar-k">${esc(b.label)}</span><span class="abar-t">${esc(b.title)}</span>${b.meta ? `<span class="abar-m">${esc(b.meta)}</span>` : ""}
     </a>${i === 0 ? toggle : ""}</div></div>`).join("");
+  if (el.dataset.html === html) return;
+  setHTML(el, html);
   const more = $("#abarMore");
   if (more) more.onclick = () => { S.allBanners = !S.allBanners; renderBanners(); };
 }
 
-// ---------- Right now: the side column ----------
+// ---------- Right now: weather, then watches and statements, then notices ----------
 const isWeb = u => /^https?:\/\//i.test(String(u || ""));
-/** A feed row that leaves the site: a link only when the address is a web address, otherwise a plain row. */
-const outRow = (url, inner, label = "") => isWeb(url)
-  ? `<a class="feed-row" href="${esc(url)}" target="_blank" rel="noopener"${label ? ` aria-label="${esc(label)}"` : ""}>${inner}</a>`
-  : `<div class="feed-row">${inner}</div>`;
+/** A feed row that leaves the site: a link only when the address is a web address, otherwise a plain row. keep names it
+ *  for keyOf. */
+const outRow = (url, inner, keep, { label = "", cls = "" } = {}) => isWeb(url)
+  ? `<a class="feed-row${cls}" href="${esc(url)}" target="_blank" rel="noopener" data-keep="${esc(keep)}"${label ? ` aria-label="${esc(label)}"` : ""}>${inner}</a>`
+  : `<div class="feed-row${cls}">${inner}</div>`;
 
 /** Environment Canada's current conditions, or "" when there's no reading or it's too old to trust (as in the header). */
 function railWeather() {
@@ -131,42 +145,42 @@ function railWeather() {
   const about = `${cond ? cond + ", " : ""}${temp}°C${hasFeels ? `, feels like ${feels}°C` : ""}. Environment Canada, ${hm(w.observedAt)}`;
   const tt = hasFeels ? `${esc(cond ? cond + ", feels like " : "Feels like ")}${feels}°C` : esc(cond);
   const inner = `<span class="pill">${temp}°C</span><span class="tt">${tt}</span><time class="stamp"${dt(w.observedAt)}>${esc(hm(w.observedAt))}</time>`;
-  return `<h3>Weather</h3><div class="feed">${outRow(w.url, inner, about)}</div>`;
+  return `<h3 class="wx-h">Weather</h3><div class="feed">${outRow(w.url, inner, "weather", { label: about, cls: " wx-row" })}</div>`;
 }
 
 /** Weather watches and statements (warnings are in the bar), newest first. */
+const watches = () => ((S.alerts && S.alerts.items) || []).filter(a => a.cat === "Weather" && !inBar(a)).sort(byPublished);
 function railWatches() {
-  const list = ((S.alerts && S.alerts.items) || []).filter(a => a.cat === "Weather" && !inBar(a)).sort(byPublished);
+  const list = watches();
   if (!list.length) return "";
   const until = a => valid(a.until)
     ? `<time class="stamp"${dt(a.until)}>Until ${esc(shortDate(a.until))}, ${esc(hm(a.until))}</time>`
     : valid(a.publishedAt) ? `<time class="stamp"${dt(a.publishedAt)}>${esc(when(a.publishedAt))}</time>` : "";
-  const rows = list.map(a => outRow(a.url, `<span class="pill">${esc(a.kind)}</span><span class="tt">${esc(a.title)}</span>${until(a)}`)).join("");
+  const rows = list.map(a => outRow(a.url, `<span class="pill">${esc(a.kind)}</span><span class="tt">${esc(a.title)}</span>${until(a)}`, "watch:" + a.title)).join("");
   return `<h3>Weather watches and statements</h3><div class="feed">${rows}</div>`;
 }
 
-/** City notices without repeating the alert bar (the editor's decision): every notice on the bar, folded behind
- *  "+N more" or not, is left out, and the latest of the rest show, up to RAIL_NOTICES (3). Weather warnings on the bar
- *  leave no notice out. */
+/** Current notices, by the Notices page's own test (allNotices' old), without repeating the alert bar (the editor's
+ *  decision): every notice on the bar, folded behind "+N more" or not, is left out, and the latest of the rest show, up to
+ *  RAIL_NOTICES (3). With none left it says so: "other" while the bar or the watches above show something current. */
 function railNotices() {
-  const onBar = new Set(urgentNotices().map(n => n.id));
-  const picked = (S.stories || []).filter(n => n.kind === "notice" && !onBar.has(n.id)).sort(byPublished).slice(0, RAIL_NOTICES);
-  if (!picked.length) return "";
+  if (!S.stories) return "";
+  const onBar = new Set(urgentNotices().map(n => n.id)), current = new Set(allNotices().filter(n => !n.old).map(n => n.id));
+  const picked = S.stories.filter(n => n.kind === "notice" && current.has(n.id) && !onBar.has(n.id)).sort(byPublished).slice(0, RAIL_NOTICES);
+  const all = '<a class="more" href="#notices" data-go="notices">All notices</a>';
+  if (!picked.length) return `<h3>Notices</h3><div class="msg">No ${barItems().length || watches().length ? "other " : ""}current notices.</div>${all}`;
   const rows = picked.map(n => `<a class="feed-row" href="#article-${esc(n.id)}" data-article="${esc(n.id)}"><span class="pill">${esc(noticeLabel(n))}</span><span class="tt">${esc(n.headline)}</span><time class="stamp"${dt(n.publishedAt)}>${esc(when(n.publishedAt))}</time></a>`).join("");
-  return `<h3>Notices</h3><div class="feed">${rows}</div><a class="more" href="#notices" data-go="notices">All notices</a>`;
+  return `<h3>Notices</h3><div class="feed">${rows}</div>${all}`;
 }
 
-const RAIL_EMPTY = '<div class="msg">Nothing right now.</div><a class="more" href="#notices" data-go="notices">All notices</a>';
-
-/** The "Right now" column: weather, then watches and statements, then notices, leaving out any that are empty. */
+/** Right now. Weather, or watches and statements, are left out when there are none; notices always have their say once
+ *  stories have loaded. */
 function drawRightNow() {
-  const rail = $("#homeRail"), body = $("#railBody");
-  if (!rail || !body) return;
-  const html = railWeather() + railWatches() + railNotices();
-  if (html) { rail.hidden = false; setCards(body, html); }
-  // Once stories have loaded, the column is never blank
-  else if (S.stories) { rail.hidden = false; setCards(body, RAIL_EMPTY); }
-  else { rail.hidden = true; setCards(body, ""); }
+  const sec = $("#homeRail"), body = $("#railBody");
+  if (!sec || !body) return;
+  const html = opened ? railWeather() + railWatches() + railNotices() : "";
+  sec.hidden = !html;
+  setCards(body, html);
 }
 
 // ---------- Developing: the live stories, pinned first ----------
@@ -195,7 +209,7 @@ function pinCard(x, i) {
 /** The developing stories, the most recently updated first. */
 function drawDeveloping() {
   const sec = $("#pinsSec"), box = $("#pins"), n = $("#pinsCount");
-  if (!S.stories) { sec.hidden = false; n.textContent = ""; setCards(box, loadingMsg()); return; }
+  if (!S.stories || !opened) { sec.hidden = false; n.textContent = ""; setCards(box, loadingMsg()); return; }
   const pins = S.stories.filter(x => x.kind === "article" && x.stage === "developing").sort((a, b) => updated(b) - updated(a));
   n.textContent = pins.length ? String(pins.length) : "";
   if (pins.length) { sec.hidden = false; setCards(box, pins.map(pinCard).join("")); }
@@ -204,67 +218,155 @@ function drawDeveloping() {
   else { sec.hidden = true; setCards(box, ""); }
 }
 
-// ---------- Latest: settled articles and published notices, one feed ----------
-/** Settled articles and published notices together, leaving out any notice a newer one has superseded (ended or resolved
- *  notices without supersededBy stay) and every notice of a LATEST_SKIP_TYPES type, urgent ones included. */
-const inLatest = x => (x.kind === "article" && x.stage === "archived")
-  || (x.kind === "notice" && !x.supersededBy && (x.stage === "developing" || x.stage === "archived")
-    && !LATEST_SKIP_TYPES.includes(noticeType(x)));
-/** One order for both kinds (never by type or severity): the most recently changed first, then the later published, then
- *  the smaller id. */
+// ---------- Today: the next few library events ----------
+const LOCAL = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}|$)/;
+/** The next few of the library's events, as { coming, rows: [{ e, when }] }. Today's: those still to start, then those
+ *  under way, then all-day ones. With none left today, coming is true and they're the next ones after today, each with its
+ *  day. Times are compared as the feed's own Halifax times (YYYY-MM-DDTHH:MM; just the date means all day). */
+function nextEvents(events, { clock, shortDay }) {
+  const now = new Date().toLocaleString("sv-SE", { timeZone: "America/Halifax" }).replace(" ", "T").slice(0, 16), today = now.slice(0, 10);
+  const soon = [], underWay = [], allDay = [], later = [];
+  for (const e of events) {
+    if (!e || e.cancelled || !e.title || !LOCAL.test(e.startLocal)) continue;
+    const start = e.startLocal.slice(0, 16), end = LOCAL.test(e.endLocal) ? e.endLocal.slice(0, 16) : start;
+    const day = start.slice(0, 10), endDay = end.slice(0, 10), timed = start.length > 10;
+    // later sorts by day, with a day's all-day events after its timed ones
+    if (day > today) later.push({ e, at: timed ? start : day + "U", when: `${shortDay(day)}, ${timed ? clock(start) : "all day"}` });
+    // The feed doesn't say whether an all-day event's end date is its last day, so on that date it isn't claimed for today
+    else if (!timed) { if (day === today || today < endDay) allDay.push({ e, at: start, when: "All day" }); }
+    else if (start > now) soon.push({ e, at: start, when: clock(start) });
+    else if (end.length > 10 ? end > now : endDay >= today) {
+      const until = end.length > 10 ? clock(end) : "";
+      underWay.push({ e, at: start, when: "Until " + (until && endDay === today ? until : [shortDay(endDay), until].filter(Boolean).join(", ")) });
+    }
+  }
+  const byStart = (a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+  const rows = [soon, underWay, allDay].flatMap(list => list.sort(byStart));
+  return rows.length ? { coming: false, rows: rows.slice(0, TODAY_MAX) } : { coming: true, rows: later.sort(byStart).slice(0, TODAY_MAX) };
+}
+const eventRow = ({ e, when }, { flags, linkTo }) => `<a class="feed-row event-row" href="${esc(linkTo(e.url))}" target="_blank" rel="noopener" data-keep="${esc(`event:${e.id} ${e.startLocal}`)}"><span class="when">${esc(when)}</span><span class="tt">${esc(e.title)}</span><span class="where">${e.place ? `<span>${esc(e.place)}</span>` : ""}${flags(e)}<span class="sr">Opens the library's site in a new tab</span></span></a>`;
+
+/** Would showing sec now push down something the reader can see? Not when Home or the page isn't on screen. */
+function pushesWhatsSeen(sec) {
+  if (document.hidden || !sec.parentElement.offsetParent) return false;
+  let next = sec.nextElementSibling;
+  while (next && next.hidden) next = next.nextElementSibling;
+  return !!next && next.getBoundingClientRect().top < window.innerHeight;
+}
+
+/** The library's events, hidden while there are none to show: none listed, not loaded yet, or the request failed. Nothing
+ *  waits for them, so they can come after Latest is on the page: they then show only where nothing in view moves, or the
+ *  next time Home is opened, unless the reader asked for them (pull to refresh). */
+function drawToday() {
+  const sec = $("#todaySec"), box = $("#today"), E = window.THEvents; // from events.js, which loads with the events
+  if (!sec || !box) return;
+  const { coming, rows } = opened && S.events && E && E.linkTo ? nextEvents(S.events, E) : { coming: false, rows: [] };
+  if (!rows.length) { sec.hidden = true; setCards(box, ""); return; }
+  if (sec.hidden && !S.eventsNow && pushesWhatsSeen(sec)) return;
+  S.eventsNow = false;
+  $("#todayH").textContent = coming ? "Coming up" : "Today in Halifax";
+  sec.hidden = false;
+  setCards(box, rows.map(r => eventRow(r, E)).join(""));
+}
+
+// ---------- Latest: settled articles ----------
+/** The most recently changed first, then the later published, then the smaller id. */
 const latestOrder = (a, b) => updated(b) - updated(a) || byPublished(a, b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 /** What Latest shows. Developing reads it too, to know whether Latest is empty. */
-const latestStories = () => S.stories.filter(inLatest).sort(latestOrder).slice(0, FEED_MAX);
+const latestStories = () => S.stories.filter(x => x.kind === "article" && x.stage === "archived").sort(latestOrder).slice(0, LATEST_MAX);
 
-/** A Latest row's right-hand side: an article's heart and comment count, a notice's type and status.
- *  Site's likeButton builds the heart (and escapes the id). */
+/** A Latest card's heart and comment count. Site's likeButton builds the heart (and escapes the id). */
 function latestCounts(x) {
-  if (x.kind === "notice") return `<span class="pill">${esc(noticeLabel(x))}</span>`;
   const cmts = count(x.comments?.count);
   return `${likeButton(x)}<span class="cmts" role="img" aria-label="${esc(plural(cmts, "comment", "comments"))}">${BUBBLE_SVG}<b>${esc(cmts)}</b></span>`;
 }
-/** A Latest card, article or notice: it opens from .lc-open only, so the heart beside it never opens the story. */
-const latestCard = x => `<div class="latest-card" data-kind="${x.kind === "notice" ? "notice" : "article"}"><button type="button" class="lc-open" data-article="${esc(x.id)}"><span class="tt">${esc(x.headline)}</span></button><time class="lc-stamp"${dt(stampAt(x))}>${esc(stamp(x))}</time><span class="lc-counts">${latestCounts(x)}</span></div>`;
+/** A Latest card: it opens from .lc-open only, so the heart beside it never opens the story. */
+const latestCard = x => `<div class="latest-card"><button type="button" class="lc-open" data-article="${esc(x.id)}"><span class="tt">${esc(x.headline)}</span></button><time class="lc-stamp"${dt(stampAt(x))}>${esc(stamp(x))}</time><span class="lc-counts">${latestCounts(x)}</span></div>`;
 
 function drawLatest() {
   const sec = $("#feedSec"), box = $("#feed");
-  if (!S.stories) { sec.hidden = true; setCards(box, ""); return; }
+  if (!S.stories || !opened) { sec.hidden = true; setCards(box, ""); return; }
   const feed = latestStories();
-  // The 20 s poll rebuilds #feed: a heart that had focus keeps it, found again by its story id
-  const had = document.activeElement;
-  const keepLike = had && had !== box && box.contains(had) && had.matches("[data-like]") ? had.dataset.like : null;
-  if (!feed.length) sec.hidden = true;
-  setCards(box, feed.map(latestCard).join(""));
   sec.hidden = !feed.length;
-  if (keepLike !== null) {
-    const btn = [...box.querySelectorAll("[data-like]")].find(b => b.dataset.like === keepLike);
-    if (btn && document.activeElement !== btn) btn.focus();
-  }
+  setCards(box, feed.map(latestCard).join(""));
+}
+
+// ---------- The end: You're caught up ----------
+/** What it says is in index.html; it shows once there are stories above it. */
+function drawEnd() {
+  const sec = $("#endSec");
+  if (sec) sec.hidden = !S.stories || !opened;
 }
 
 // ---------- The blocks, in Home's order ----------
-/** Each block: its id, which of S's data it draws from, and the function that draws it. A draw function can be called on
- *  its own at any time, whatever has loaded, and touches only its own region. The order here is the order they are drawn;
- *  where each one sits on the page is still set by its region in index.html. */
+/** Each block: its id, its region in index.html (none for Urgent, which sits in the header), whether that goes in the side
+ *  column on a wide screen, which of S's data it draws from, and the function that draws it. A draw function can be called
+ *  on its own at any time, whatever has loaded, and touches only its own region. The order here is the order they are
+ *  drawn and, within a column, the order they sit in on the page: place() moves the regions to match. */
 const BLOCKS = [
   { id: "urgent", data: ["stories", "alerts"], draw: drawUrgent },
-  { id: "rightNow", data: ["stories", "alerts", "weather"], draw: drawRightNow },
-  { id: "developing", data: ["stories"], draw: drawDeveloping },
-  { id: "latest", data: ["stories"], draw: drawLatest },
+  { id: "rightNow", region: "homeRail", side: true, data: ["stories", "alerts", "weather"], draw: drawRightNow },
+  { id: "developing", region: "pinsSec", data: ["stories"], draw: drawDeveloping },
+  { id: "today", region: "todaySec", side: true, data: ["events"], draw: drawToday },
+  { id: "latest", region: "feedSec", data: ["stories"], draw: drawLatest },
+  { id: "end", region: "endSec", data: ["stories"], draw: drawEnd },
 ];
 
+/** Two columns from this width up, as in styles.css */
+const wide = window.matchMedia("(min-width: 1024px)");
+/** Puts each region in its column, in BLOCKS' order. The page itself is in the order it's seen in, at every width, so
+ *  reading and Tab follow it. Only a region out of place moves, and focus stays where it was. */
+function place() {
+  const main = $("#homeMain"), side = $("#homeSide");
+  if (!main || !side) return;
+  const had = document.activeElement;
+  for (const box of [side, main]) {
+    let at = box.firstElementChild;
+    for (const b of BLOCKS) {
+      const el = b.region && document.getElementById(b.region);
+      if (!el || (b.side && wide.matches ? side : main) !== box) continue;
+      if (el === at) at = at.nextElementSibling; else box.insertBefore(el, at);
+    }
+  }
+  if (had && had !== document.activeElement && had.isConnected) had.focus({ preventScroll: true });
+}
+wide.addEventListener("change", place);
+
+/** Home opens once, as a whole: when stories, alerts and weather have each answered or failed, or HOLD after the first
+ *  stories, whichever is sooner. Until then it says Loading, so Right now never lands on top of stories someone has
+ *  started reading. The alert bar doesn't wait, and nothing waits for the events. */
+const HOLD = 800;
+let opened = false, holdTimer = 0;
+function openHome() {
+  const a = S.answered || {};
+  if (!S.stories && !a.stories) return;
+  if (a.alerts && a.weather) opened = true;
+  else if (!holdTimer) holdTimer = setTimeout(() => { opened = true; if (S.current === "home") renderHome(); }, HOLD);
+}
+
+function draw(blocks) {
+  const was = opened;
+  if (!opened) openHome();
+  place();
+  for (const b of opened && !was ? BLOCKS : blocks) b.draw();
+}
+
 /** For new alerts or weather, a change of view, and the bar's toggle: the blocks that use either. That is always Urgent
- *  and Right now together, so the column never repeats, or misses, a notice as it joins or leaves the bar. */
+ *  and Right now together, so Right now never repeats, or misses, a notice as it joins or leaves the bar. Coming back to
+ *  Home, all of it, while it's still out of sight. */
 function renderBanners() {
-  for (const b of BLOCKS) if (b.data.includes("alerts") || b.data.includes("weather")) b.draw();
+  const back = S.current === "home" && $("#home").hidden;
+  draw(back ? BLOCKS : BLOCKS.filter(b => b.data.includes("alerts") || b.data.includes("weather")));
 }
 
-/** The whole of Home: for new stories, which every block uses, and when the connection comes or goes. */
+/** The whole of Home: for new stories or events, and when the connection comes or goes. */
 function renderHome() {
-  for (const b of BLOCKS) b.draw();
+  draw(BLOCKS);
 }
 
-// Switch the viewer counts between "here now" and "last seen" as the connection comes and goes
+// Switch the viewer counts between "here now" and "last seen" as the connection comes and goes; and as the page goes out
+// of sight or comes back, drop events that have ended and let late ones in
 for (const ev of ["offline", "online"]) window.addEventListener(ev, () => { if (S.current === "home") renderHome(); });
+document.addEventListener("visibilitychange", () => { if (S.current === "home") renderHome(); });
 
 export { renderBanners, renderHome };

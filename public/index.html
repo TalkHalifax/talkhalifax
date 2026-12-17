@@ -43,23 +43,42 @@
 
 <main>
   <section class="view wrap" id="home">
-    <h1 class="sr">Developing and latest stories</h1>
+    <h1 class="sr">Home</h1>
+    <!-- One section per block of Home (BLOCKS in views/home.js), in the phone's order, each hidden until Home fills it.
+         From 1024px up Home moves Right now and Today into #homeSide, so what's read and focused next is what's seen next -->
     <div class="home-grid">
       <div class="home-main" id="homeMain">
+        <section class="home-sec" id="homeRail" aria-labelledby="railH" hidden>
+          <div class="sec-head"><h2 id="railH">Right now</h2></div>
+          <div class="rail-body" id="railBody"></div>
+        </section>
         <section class="home-sec" id="pinsSec" hidden>
           <div class="sec-head"><h2 class="live-h" id="pinsH">Developing</h2><span class="sec-count" id="pinsCount"></span></div>
           <div class="cards" id="pins"></div>
+        </section>
+        <section class="home-sec" id="todaySec" aria-labelledby="todayH" hidden>
+          <div class="sec-head"><h2 id="todayH">Today in Halifax</h2></div>
+          <p class="sec-note">Halifax Public Libraries events only.</p>
+          <div class="feed" id="today"></div>
+          <a class="more" href="#events" data-go="events">All events</a>
         </section>
         <section class="home-sec" id="feedSec" hidden>
           <div class="sec-head"><h2 id="feedH">Latest</h2></div>
           <div class="feed" id="feed"></div>
           <a class="more" href="#articles" data-go="articles">All articles</a>
         </section>
+        <section class="home-sec" id="endSec" aria-labelledby="endH" hidden>
+          <div class="sec-head"><h2 id="endH">You're caught up</h2></div>
+          <p class="sec-note">That's everything on Home for now.</p>
+          <nav class="end-links" aria-label="More to see">
+            <a class="more" href="#articles" data-go="articles">Articles</a>
+            <a class="more" href="#notices" data-go="notices">Notices</a>
+            <a class="more" href="#events" data-go="events">Events</a>
+            <a class="more" href="#transit" data-go="transit">Transit</a>
+          </nav>
+        </section>
       </div>
-      <aside class="home-rail" id="homeRail" aria-labelledby="railH" hidden>
-        <div class="sec-head"><h2 id="railH">Right now</h2></div>
-        <div class="rail-body" id="railBody"></div>
-      </aside>
+      <div class="home-rail" id="homeSide"></div>
     </div>
   </section>
 
