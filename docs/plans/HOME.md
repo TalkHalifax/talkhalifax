@@ -1,19 +1,18 @@
 # The home that shapes itself around you: plan
 
-_Approved by the editor, December 16, 2026, and open to change as we go. What they decided is at the end._
+_Approved by the editor, December 16, 2026, and open to change as we go. What they decided is at the end. Steps 1 to 3 are
+live (#185, #188, #191); see Building it._
 
 ## The idea
 
 Open TalkHalifax in the morning and see what matters to you, then be done. It's a great page for someone who never
 touches a setting, and it's easy to change for someone who wants to.
 
-## What's there today
+## Where it started
 
-- Home shows developing stories, then Latest. Weather and notices sit in a "Right now" column on a wide screen.
-- On a phone, Home shows neither weather nor everyday notices, and every section is behind the menu on the profile
-  button. Only urgent warnings show when you open the app.
-- Events and Transit have their own pages and don't appear on Home at all.
-- Everyone gets the same page. The only choices we remember are small ones, such as hiding the chat and event filters.
+Before this plan, Home showed developing stories, then a mix of articles and notices. Weather and notices sat in a side
+column on wide screens only, and phones reached every section through a menu. Events and Transit weren't on Home, and
+everyone got the same page.
 
 ## The standard layout
 
@@ -66,9 +65,9 @@ Each step is its own pull request, and the site works after every one.
 
 | Step | What | What you'd notice |
 |---|---|---|
-| 1 | The bottom tab bar on phones | Every section one tap away |
-| 2 | Rebuild Home's insides as blocks | Nothing, on purpose |
-| 3 | The standard layout, with events and an ending | The new Home |
+| 1 | The bottom tab bar on phones | Every section one tap away. Live, #185 |
+| 2 | Rebuild Home's insides as blocks | Nothing, on purpose. Live, #188 |
+| 3 | The standard layout, with events and an ending | The new Home. Live, #191 |
 | 4 | Edit home, saved on the device | Blocks on, off and reordered |
 | 5 | The "Make this yours" card, large text, the Transit block | The full first version |
 
