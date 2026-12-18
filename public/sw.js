@@ -2,7 +2,7 @@
 // for urgent notices arrive here. Everything is network-first, so a deploy shows up on the next load; the caches are
 // only a fallback for when there's no connection.
 const BUILD = "dev"; // stamped at deploy as v<PR number>; see docs/DESIGN-SYSTEM.md
-const VERSION = `th-v9-${BUILD}`;
+const VERSION = `th-v10-${BUILD}`;
 // DATA is fixed on purpose and must never follow VERSION: saved stories survive every deploy stamp and version bump
 const SHELL = `${VERSION}-shell`, DATA = "th-v7-data", FONTS = "th-fonts";
 const SHELL_FILES = ["/", "/app.js", "/events.js", "/alerts.js", "/transit.js", "/stats.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/favicon-32.png", "/styles.css", "/api.js", "/chat.js", "/views/home.js", "/views/articles.js", "/views/notices.js", "/views/article.js", "/views/moderation.js", "/views/user.js", "/views/reset.js", "/views/profile.js"];
@@ -97,6 +97,12 @@ self.addEventListener("fetch", e => {
   }
   if (/^\/(s|og)\//.test(url.pathname)) return;
 
+  // The landing page (/welcome) is a page of its own: saved under its own name, so it never replaces the app's shell and
+  // the app never opens in its place. Offline, it opens only if it was saved on an earlier visit.
+  if (req.mode === "navigate" && /^\/welcome(\.html)?$/.test(url.pathname)) {
+    e.respondWith(networkFirst(req, SHELL, "/welcome"));
+    return;
+  }
   // Pages: the one page, with the hash doing the routing, so any navigation falls back to the cached shell
   if (req.mode === "navigate") {
     e.respondWith(networkFirst(req, SHELL, "/"));

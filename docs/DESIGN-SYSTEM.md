@@ -125,6 +125,7 @@ text sizes must already be readable: 16px body minimum on inputs to stop iOS zoo
 | Forms | `.auth-form`, `.auth-err` (`.ok`), `.ts-box` | Sign-in, sign-up with Turnstile, reset |
 | Moderation | `.report`, `.mod-tools`, `.rep-done`, `.reset-link` | Moderators only, except `.reset-link`, a box with a link to copy, which Share uses too |
 | Legal | `.legal` | Privacy page reading width |
+| Landing page | `public/welcome.html`, `.wl-*` (`public/welcome.css`, `public/welcome.js`) | `/welcome`, for people without an account: its own page on `styles.css`, without the app's scripts. Header with the wordmark and Sign in; the opening (one h1 line, one sentence, Create an account, Sign in, and a quiet "Or go straight to TalkHalifax"); Right now in Halifax; What you get; How we work; Join; then a short footer with Privacy and the sources. Right now shows the device feed's warnings and urgent notices only, as feed rows (Warning pills in `--signal-warn`, watches and statements in `--signal-caution`), then the weather and "Checked at". It says "couldn't be checked" for a part that's `null`, never "none", and links to Environment Canada and hfxALERT when the feed fails or scripts are off. It's a polite live region that's redrawn only when what it says changes, and it asks again every 5 minutes while the page is showing. From 1024px up the opening and Right now sit side by side, Right now in a 400px solid panel. Zoom stays on. No pictures but the icon, no counts |
 | Admin site | `public/admin.css` in the admin repo | Its own small stylesheet on the same tokens: a centred sign-in card (`.signin`), side menu with Sign out that stacks on phones, glass cards, wide lists that scroll inside their card. Charts use `--ink` only, one measure per plot with a shared zero baseline; hover shows the exact value and every chart can show as a table |
 
 ### Site version
@@ -134,7 +135,8 @@ The footer's `v<N>` and the service worker's build name are stamped at deploy:
 - The stamp runs in the deploy job only, after checkout and before `wrangler deploy`, never in `check`, and it's never committed.
 - The value is `v<N>` (`^v[0-9]+$`). N comes from the merge commit subject "Merge pull request #N" (or a squash subject ending "(#N)").
 - It replaces `dev` with `v<N>` inside `<span class="sf-ver" id="sfVer">dev</span>` in `public/index.html` and inside `const BUILD = "dev";` in `public/sw.js`, giving `<span class="sf-ver" id="sfVer">v54</span>` and `const BUILD = "v54";`. Each string must occur exactly once, otherwise the step fails.
-- Unstamped is `dev`. Saved stories live in the fixed `th-v7-data` cache, which never follows the version. The `th-vN` base is still bumped by hand when the cache layout changes; it is now `th-v9`.
+- Unstamped is `dev`. Saved stories live in the fixed `th-v7-data` cache, which never follows the version. The `th-vN` base is still bumped by hand when the cache layout changes; it is now `th-v10`.
+- The landing page is saved in the shell cache under `/welcome`, never under `/`, so a visit to it leaves the app's saved page alone.
 - Saved stories (`/api/stories` and `/api/stories/:id`) always store `likes.mine` as `false`, so a shared device never shows another reader's like offline. The page still gets the live answer as it came; activating the worker rewrites any stories already saved.
 
 ## Voice in the interface
