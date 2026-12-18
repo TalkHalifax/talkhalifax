@@ -2373,7 +2373,7 @@ try {
           "welcome: one h1, the four sections in order, and header, main and footer", why || JSON.stringify(s));
         ok(s.gets === 7 && s.hows === "Facts come from the official source, AI is labelled as AI, A person approves the news, We keep little about you" && s.privacy,
           "welcome: What you get has its seven lines, How we work its four promises, with a link to Privacy", JSON.stringify(s));
-        ok(s.create.join(" ") === "/#profile /#profile" && s.signin.join(" ") === "/#profile /#profile" && s.headerSignin.join(" ") === "/#profile" && s.straight.join(" ") === "/",
+        ok(s.create.join(" ") === "/#signup /#signup" && s.signin.join(" ") === "/#profile /#profile" && s.headerSignin.join(" ") === "/#profile" && s.straight.join(" ") === "/",
           "welcome: Create an account and Sign in, at the top and again at the end, go to the profile; Or go straight to TalkHalifax goes to /", JSON.stringify(s));
       }
       ok(!why && !s.wide && s.clear, `${at}: no sideways scroll, and the header covers nothing at the top`, why || JSON.stringify({ wide: s.wide, clear: s.clear }));
@@ -2381,14 +2381,22 @@ try {
       await p.close();
     }
 
-    // Both sign-up links land on the profile's sign-in page. The profile always opens on Sign in: it can't yet be opened on
-    // Create account from a link (app.js keeps that choice in memory only), so Create an account lands one tap from it
+    // On a phone the warnings come before the first sign-up; from 1024px they sit beside it
+    for (const w of [375, 1280]) {
+      const p = await openWelcome(w, NONE);
+      const o = await p.evaluate(() => { const top = s => document.querySelector(s).getBoundingClientRect(); return { now: top("#wlNow").top, join: top(".wl-join-top").top, nowLeft: top("#wlNow").left, joinLeft: top(".wl-join-top").left, dom: !!(document.getElementById("wlNow").compareDocumentPosition(document.querySelector(".wl-join-top")) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+      ok(o.dom && (w < 1024 ? o.now < o.join : o.nowLeft > o.joinLeft), `welcome: at ${w}px the warnings come ${w < 1024 ? "before" : "beside"} the first sign-up`, JSON.stringify(o));
+      await p.close();
+    }
+
+    // Sign in lands on the profile's Sign in tab, and Create an account on its Create account tab (#signup)
     for (const which of ["signin", "create"]) {
       const p = await openWelcome(375, NONE);
-      let why = await tryClick(p, `.wl-open a[data-wl="${which}"]`);
+      let why = await tryClick(p, `.wl-join-top a[data-wl="${which}"]`);
       why = why || await waitFor(p, () => location.pathname === "/" && location.hash === "#profile" && document.getElementById("profile")?.hidden === false && !!document.querySelector('#profile [data-mode="login"]'));
+      const want = which === "signin" ? "login:true signup:false" : "login:false signup:true";
       const tabs = await p.evaluate(() => [...document.querySelectorAll("#profile [data-mode]")].map(b => `${b.dataset.mode}:${b.getAttribute("aria-selected")}`).join(" "));
-      ok(!why && tabs === "login:true signup:false", `welcome: ${which === "signin" ? "Sign in lands on the profile's Sign in tab" : "Create an account lands on the profile, with its Create account tab beside Sign in"}`, why || tabs);
+      ok(!why && tabs === want, `welcome: ${which === "signin" ? "Sign in lands on the profile's Sign in tab" : "Create an account lands on the profile's Create account tab"}`, why || tabs);
       await p.close();
     }
 

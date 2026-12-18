@@ -152,4 +152,7 @@ async function renderProfile() {
   } catch (e) { $("#pActivity").innerHTML = `<li class="msg" style="border:0">Couldn't load your messages.</li>`; }
 }
 
-export { renderProfile };
+/** Which tab a signed-out visitor sees first: "login" or "signup". #signup links (the landing page's Create an account) use it. */
+const setAuthMode = mode => { authMode = mode === "signup" ? "signup" : "login"; };
+
+export { renderProfile, setAuthMode };

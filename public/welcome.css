@@ -13,7 +13,9 @@ header .wl-bar { flex-wrap: nowrap; }
 /* The page: one column, at most --page-max wide */
 .wl-page { max-width: var(--page-max); margin-inline: auto; padding-block: 40px 72px; }
 .wl-page > * + * { margin-top: 56px; }
-.wl-top > * + * { margin-top: 48px; }
+/* On a phone: the opening, then Right now, then the sign-up, so the warnings come before it. From 1024px Right now is a
+   column of its own beside the other two */
+.wl-top > * + * { margin-top: 40px; }
 
 /* Opening */
 .wl-open h1 { margin: 0 0 14px; font-family: var(--f-display); font-weight: 700; font-size: 44px; line-height: 1.05; letter-spacing: -.025em; text-wrap: balance; }
@@ -77,11 +79,13 @@ header .wl-bar { flex-wrap: nowrap; }
 /* From 1024px: the opening and Right now side by side, Right now in a 400px column */
 @media (min-width: 1024px) {
   .wl-page { padding-top: 64px; }
-  .wl-top { display: flex; align-items: flex-start; gap: 56px; }
+  .wl-top { display: grid; grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: auto 1fr; grid-template-areas: "open now" "join now"; column-gap: 56px; align-items: start; }
   .wl-top > * + * { margin-top: 0; }
-  .wl-open { flex: 1 1 0; min-width: 0; padding-top: 8px; }
+  .wl-open { grid-area: open; min-width: 0; padding-top: 8px; }
+  .wl-join-top { grid-area: join; margin-top: 6px; }
+  .wl-top > .wl-now { grid-area: now; }
   .wl-open h1 { font-size: 56px; }
-  .wl-now { flex: 0 0 400px; min-width: 0; padding: 22px 24px 20px; border-radius: var(--radius-l); background: var(--surface-solid); border: 1px solid var(--line); }
+  .wl-now { min-width: 0; padding: 22px 24px 20px; border-radius: var(--radius-l); background: var(--surface-solid); border: 1px solid var(--line); }
 }
 @media (max-width: 860px) {
   .welcome .sf-top.wl-foot { grid-template-columns: repeat(2, minmax(0, 1fr)); }

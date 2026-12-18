@@ -125,7 +125,8 @@
     busy = true;
     last = Date.now();
     let d = null;
-    try {
+    // Offline, say so at once rather than wait for the request to give up; the online event checks again
+    if (navigator.onLine !== false) try {
       const ctl = typeof AbortController === "function" ? new AbortController() : null;
       const stop = ctl ? setTimeout(() => ctl.abort(), 15000) : 0;
       const r = await fetch(FEED, { headers: { accept: "application/json" }, credentials: "omit", signal: ctl ? ctl.signal : undefined });
@@ -139,7 +140,7 @@
       const w = drawWeather(d.weather, today);
       wx.replaceChildren(...(w ? [el("h3", { class: "sr-only" }, "Weather"), w] : []));
       const at = WALL.test(txt(d.generatedAt)) ? when(d.generatedAt, today) : nowInHalifax();
-      checked.textContent = at ? `Checked at ${at}.` : "";
+      checked.textContent = at ? `Checked at ${at}` : "";
       good = true;
     } else if (good) {
       // Keep the last good answer, with its age: only the line under it changes
@@ -149,7 +150,7 @@
       setLive("failed", drawFailed());
       wx.replaceChildren();
       const now = nowInHalifax();
-      checked.textContent = now ? `Tried at ${now}.` : "";
+      checked.textContent = now ? `Tried at ${now}` : "";
     }
     schedule();
   }
@@ -161,6 +162,7 @@
     timer = setTimeout(check, Math.max(0, last + EVERY - Date.now()));
   }
   document.addEventListener("visibilitychange", schedule);
+  window.addEventListener("online", () => { last = 0; schedule(); });
 
   if (year) year.textContent = String(new Date().getFullYear());
   // From here the block is live: it says "Checking" once, then each change in what it says
