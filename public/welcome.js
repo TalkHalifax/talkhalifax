@@ -39,6 +39,10 @@
     const t = clock(Number(m[4]), Number(m[5]));
     return iso.slice(0, 10) === today ? t : `${MONTHS[Number(m[2]) - 1] || ""} ${Number(m[3])}, ${t}`;
   }
+  /** Halifax's date now, YYYY-MM-DD: a time on another day is shown with its date, so nothing old reads as today's. */
+  function todayInHalifax() {
+    try { return new Date().toLocaleDateString("en-CA", { timeZone: "America/Halifax" }); } catch (e) { return ""; }
+  }
   /** Halifax's clock now, for when the feed couldn't be read. */
   function nowInHalifax() {
     try {
@@ -54,7 +58,7 @@
   const listOrNull = v => (Array.isArray(v) ? v : null);
 
   function model(d) {
-    const today = txt(d.generatedAt).slice(0, 10);
+    const today = todayInHalifax();
     const warnings = listOrNull(d.warnings), notices = listOrNull(d.notices);
     return {
       warnings: warnings && warnings.filter(w => w && typeof w === "object").map(w => ({
@@ -112,7 +116,7 @@
   }
 
   // The live region announces a change once; an answer that says the same thing leaves it alone
-  let said = "", good = false;
+  let said = "", good = false, lastGood = null, lastAt = "";
   function setLive(key, kids) {
     if (key === said) return;
     said = key;
@@ -135,17 +139,22 @@
     } catch (e) { d = null; }
     busy = false;
     if (d && typeof d === "object" && d.v === 1) {
-      const today = txt(d.generatedAt).slice(0, 10), m = model(d);
+      const today = todayInHalifax(), m = model(d);
+      lastGood = d;
       setLive(JSON.stringify(m), drawLive(m));
       const w = drawWeather(d.weather, today);
       wx.replaceChildren(...(w ? [el("h3", { class: "sr-only" }, "Weather"), w] : []));
-      const at = WALL.test(txt(d.generatedAt)) ? when(d.generatedAt, today) : nowInHalifax();
+      lastAt = WALL.test(txt(d.generatedAt)) ? d.generatedAt : "";
+      const at = lastAt ? when(lastAt, today) : nowInHalifax();
       checked.textContent = at ? `Checked at ${at}` : "";
       good = true;
     } else if (good) {
-      // Keep the last good answer, with its age: only the line under it changes
-      const now = nowInHalifax();
-      checked.textContent = `${checked.textContent.split(" Couldn't")[0]} Couldn't check again${now ? " at " + now : ""}.`;
+      // Keep the last good answer, with its age. Its times are drawn again against today's date, so after midnight they say
+      // which day they were
+      const m = model(lastGood);
+      setLive(JSON.stringify(m), drawLive(m));
+      const now = nowInHalifax(), at = lastAt ? when(lastAt, todayInHalifax()) : "";
+      checked.textContent = `${at ? `Checked at ${at}${/\.$/.test(at) ? "" : "."} ` : ""}Couldn't check again${now ? " at " + now : ""}.`;
     } else {
       setLive("failed", drawFailed());
       wx.replaceChildren();
@@ -163,6 +172,8 @@
   }
   document.addEventListener("visibilitychange", schedule);
   window.addEventListener("online", () => { last = 0; schedule(); });
+  // A tapped push alert, when this tab was the one open: go where it points, as the app does
+  if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.t === "go" && typeof e.data.url === "string" && new URL(e.data.url, location.href).origin === location.origin) location.href = e.data.url; });
 
   if (year) year.textContent = String(new Date().getFullYear());
   // From here the block is live: it says "Checking" once, then each change in what it says

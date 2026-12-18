@@ -2229,11 +2229,13 @@ try {
     };
     const NONE = { ...FEED, warnings: [], notices: [FEED.notices[2]] };
     // A clock that e2eSkip(ms) moves on, so a test can bring the 5-minute check round at once
-    const skippable = () => {
-      const Real = Date;
+    // The page clock starts when FEED was made (Halifax, Dec. 17, 1:19 p.m.), so "today" is the feed day whenever this runs
+    const skippable = start => {
+      const Real = Date, t0 = Real.now();
       let skip = 0;
       window.e2eSkip = ms => { skip += ms; };
-      window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + skip); } static now() { return Real.now() + skip; } };
+      const now = () => start + Real.now() - t0 + skip;
+      window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(now()); } static now() { return now(); } };
     };
     // /welcome with the device feed stubbed: p.e2eFeed is the answer (a feed, or "fail" for a 500). Every request off this
     // site but the fonts is listed in p.e2eOther and refused.
@@ -2244,7 +2246,7 @@ try {
       await p.setViewport({ width, height: width < 500 ? 812 : 900, isMobile: width < 500, hasTouch: width < 500 });
       await p.setBypassServiceWorker(true);
       await p.setJavaScriptEnabled(js);
-      if (js) await p.evaluateOnNewDocument(skippable);
+      if (js) await p.evaluateOnNewDocument(skippable, Date.parse("2026-12-17T13:19:40-04:00"));
       await p.setRequestInterception(true);
       p.on("request", r => {
         let u = null;
@@ -2378,6 +2380,18 @@ try {
       }
       ok(!why && !s.wide && s.clear, `${at}: no sideways scroll, and the header covers nothing at the top`, why || JSON.stringify({ wide: s.wide, clear: s.clear }));
       ok(!s.small.length, `${at}: every link in the header and the page is at least 44px tall`, s.small.join(", "));
+      await p.close();
+    }
+
+    // A tab left open overnight that can't reach the feed keeps the last answer, and says which day it was from
+    {
+      const p = await openWelcome(375, FEED);
+      let why = await waitFor(p, () => /^Checked at /.test(document.getElementById("wlChecked").textContent));
+      p.e2eFeed = "fail";
+      await p.evaluate(() => { window.e2eSkip(18 * 36e5); document.dispatchEvent(new Event("visibilitychange")); });
+      why = why || await waitFor(p, () => /Couldn't check again/.test(document.getElementById("wlChecked").textContent));
+      const t = await p.evaluate(() => ({ checked: document.getElementById("wlChecked").textContent, rows: document.getElementById("wlLive").textContent.includes("Wind warning") }));
+      ok(!why && /^Checked at [A-Z][a-z]+\.? \d+, .+\. Couldn't check again/.test(t.checked) && t.rows, "welcome: after a night with no answer, the last warnings stay, dated", why || JSON.stringify(t));
       await p.close();
     }
 
