@@ -6,8 +6,8 @@ const N_TYPES = ["Emergency", "Police", "Roads", "Water", "Transit", "Winter", "
 function noticeType(n) {
   const s = (n.section || "").toLowerCase(), h = (n.headline || "").toLowerCase();
   if (s === "halifax water") return "Water"; // "emergency" here is usually one street's shut-off, not a city emergency
-  // "Fire" as a word, or firefighters, never "shots fired", firearms or fireworks (#198)
-  if (/fire|emergenc/.test(s) || /\b(fires?\b|firefight|evacuat|emergency|hazmat|shelter in place)/.test(h)) return "Emergency";
+  // "Fire" as a word, wildfires and firefighters, never "shots fired", firearms or fireworks (#198)
+  if (/fire|emergenc/.test(s) || /\b(fires?\b|wildfires?\b|firefight|evacuat|emergency|hazmat|shelter in place)/.test(h)) return "Emergency";
   if (/police/.test(s) || /\b(police|rcmp|homicide|arrest|charged|missing (person|man|woman|youth|boy|girl))/.test(h)) return "Police";
   if (/winter/.test(s) || /parking ban|snow|plow/.test(h)) return "Winter";
   if (/water/.test(s) || /boil[- ]water|water main|water service/.test(h)) return "Water";

@@ -93,7 +93,7 @@ const URGENT_HEADLINE = /\bboil(?!er)|water quality|emergency|missing|evacuat|sh
 export function isUrgent(id: string, headline: string, section: string) {
   if (LIVE_NOTICE.test(id) || URGENT_HEADLINE.test(headline)) return true;
   // Halifax Water's notices are never the Emergency type, so "Fire hydrant flushing" can be scheduled
-  return section.toLowerCase() !== "halifax water" && (/fire|emergenc/i.test(section) || /\b(fires?\b|firefight|hazmat)/i.test(headline));
+  return section.toLowerCase() !== "halifax water" && (/fire|emergenc/i.test(section) || /\b(fires?\b|wildfires?\b|firefight|hazmat)/i.test(headline));
 }
 /** Checks the schedule on the story as it will be after the change. */
 function checkSchedule(id: string, after: Record<string, unknown>) {

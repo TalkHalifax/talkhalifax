@@ -149,7 +149,7 @@ describe("a change to the times on a published notice", () => {
 
 describe("an urgent notice can't have times, so it never reads as over by itself", () => {
   const URGENT = ["Boil water advisory for Bedford", "BOIL-WATER notice", "Boil order for one street", "Water Quality advisory", "One Street - Emergency Water Service Shut Down",
-    "Police look for missing man", "Evacuation of two streets", "Residents evacuated", "Shelter in place in Dartmouth", "Fire on Barrington Street", "Hazmat crews on scene", "House fire on Main Street", "Fires in two buildings", "Firefighters battle a blaze"];
+    "Police look for missing man", "Evacuation of two streets", "Residents evacuated", "Shelter in place in Dartmouth", "Fire on Barrington Street", "Hazmat crews on scene", "House fire on Main Street", "Fires in two buildings", "Firefighters battle a blaze", "Wildfire near Tantallon"];
   it("knows one by its id, headline or section", () => {
     for (const id of ["weather-wind-warning-2026-12-20", "ns-power-outages-2026-12-20"]) expect(isUrgent(id, "A headline", "Province"), id).toBe(true);
     for (const h of URGENT) expect(isUrgent("n", h, "City Hall"), h).toBe(true);
