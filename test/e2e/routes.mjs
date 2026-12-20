@@ -2192,6 +2192,272 @@ try {
     } finally { await ctx.close().catch(() => {}); }
   }
 
+  // #196: the landing page, /welcome. A page of its own, outside the app, on styles.css with its own welcome.js: what it
+  // answers without JavaScript, its sections, the live block on stubbed device feeds, its sign-up links, its width at 320 and
+  // 375, and the service worker keeping the app's saved page apart from it.
+  {
+    const TITLE = "TalkHalifax: Halifax news from official sources, and a place to talk about it";
+    const tag = (html, name) => html.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)">`))?.[1] ?? "";
+    const waitFor = (p, fn, ...args) => p.waitForFunction(fn, { timeout: 8000 }, ...args).then(() => "", () => "timed out waiting");
+
+    // Without JavaScript, as a search engine or a link preview reads it
+    {
+      const r = await fetch(`${B}/welcome`);
+      const body = await r.text();
+      ok(r.status === 200 && (r.headers.get("content-type") ?? "").includes("text/html") && body.includes(`<title>${TITLE}</title>`) && body.includes('<link rel="canonical" href="https://talkhalifax.ca/welcome">'),
+        "welcome: /welcome answers with its title and canonical link", `HTTP ${r.status}`);
+      const want = { "og:url": "https://talkhalifax.ca/welcome", "og:type": "website", "og:site_name": "TalkHalifax", "og:image": "https://talkhalifax.ca/icons/icon-512.png", "twitter:card": "summary", "twitter:image": "https://talkhalifax.ca/icons/icon-512.png" };
+      const wrong = Object.keys(want).filter(k => tag(body, k) !== want[k]).map(k => `${k}: "${tag(body, k)}"`);
+      ok(!wrong.length && tag(body, "description").length > 50 && !/noindex/i.test(body) && body.includes('<link rel="manifest" href="/manifest.webmanifest">') && body.includes('rel="apple-touch-icon"'),
+        "welcome: it has its description, preview tags, manifest and icons, and is indexable", wrong.join(", "));
+      const scripts = body.match(/<script\b[^>]*>/gi) ?? [];
+      ok(scripts.length === 1 && scripts[0] === '<script src="/welcome.js" defer>' && !/\son[a-z]+=/i.test(body) && !body.includes("/app.js"),
+        "welcome: its only script is welcome.js, with no inline script or handler and none of the app's scripts", scripts.join(" "));
+      ok(!r.headers.get("set-cookie"), "welcome: it sets no cookie");
+    }
+
+    const FEED = {
+      v: 1, generatedAt: "2026-12-17T13:19:35-04:00",
+      weather: { tempC: 3, feelsLikeC: 1, condition: "Light Rainshower", icon: "rain", night: false, observedAt: "2026-12-17T12:59:35-04:00" },
+      warnings: [{ kind: "Warning", title: "Wind warning in effect", until: "2026-12-17T19:19:35-04:00" }, { kind: "Statement", title: "Special weather statement in effect", until: null }],
+      notices: [
+        { id: "boil-water-bedford", section: "Halifax Water", status: "", headline: "Boil water advisory <img src=x onerror=\"window.e2eRan=1\"> for part of Bedford", urgent: true, publishedAt: "2026-12-16T11:19:35-04:00", startsAt: null, endsAt: null },
+        { id: "fire/1?x", section: "Fire and Emergency", status: "Evacuation order", headline: "Evacuation order for one block", urgent: true, publishedAt: "2026-12-17T13:05:00-04:00", startsAt: null, endsAt: null },
+        { id: "library-hours", section: "City Hall", status: "", headline: "Library hours change for the holiday", urgent: false, publishedAt: "2026-12-17T10:00:00-04:00", startsAt: null, endsAt: null },
+      ],
+      events: [], updatedAt: { weather: "2026-12-17T13:10:35-04:00", warnings: "2026-12-17T13:10:35-04:00", notices: "2026-12-17T13:19:35-04:00", events: null },
+    };
+    const NONE = { ...FEED, warnings: [], notices: [FEED.notices[2]] };
+    // A clock that e2eSkip(ms) moves on, so a test can bring the 5-minute check round at once
+    // The page clock starts when FEED was made (Halifax, Dec. 17, 1:19 p.m.), so "today" is the feed day whenever this runs
+    const skippable = start => {
+      const Real = Date, t0 = Real.now();
+      let skip = 0;
+      window.e2eSkip = ms => { skip += ms; };
+      const now = () => start + Real.now() - t0 + skip;
+      window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(now()); } static now() { return now(); } };
+    };
+    // /welcome with the device feed stubbed: p.e2eFeed is the answer (a feed, or "fail" for a 500). Every request off this
+    // site but the fonts is listed in p.e2eOther and refused.
+    const openWelcome = async (width, feed, { js = true } = {}) => {
+      const p = await browser.newPage();
+      p.e2eFeed = feed; p.e2eAsked = 0; p.e2eOther = [];
+      p.on("pageerror", e => errors.push(`/welcome ${width}: ${e.message}`));
+      await p.setViewport({ width, height: width < 500 ? 812 : 900, isMobile: width < 500, hasTouch: width < 500 });
+      await p.setBypassServiceWorker(true);
+      await p.setJavaScriptEnabled(js);
+      if (js) await p.evaluateOnNewDocument(skippable, Date.parse("2026-12-17T13:19:40-04:00"));
+      await p.setRequestInterception(true);
+      p.on("request", r => {
+        let u = null;
+        try { u = new URL(r.url()); } catch { /* not a URL */ }
+        if (!u || u.protocol === "data:") return r.continue().catch(() => {});
+        if (/^https:\/\/fonts\.(googleapis|gstatic)\.com$/.test(u.origin)) return r.abort().catch(() => {}); // the site's own fonts, left out so nothing moves late
+        if (u.origin !== B) { p.e2eOther.push(r.url()); return r.abort().catch(() => {}); }
+        if (u.pathname === "/api/device/v1") {
+          p.e2eAsked++;
+          const v = p.e2eFeed;
+          return r.respond(v === "fail" ? { status: 500, contentType: "application/json", body: '{"error":"Down"}' } : { status: 200, contentType: "application/json", body: JSON.stringify(v) }).catch(() => {});
+        }
+        r.continue().catch(() => {});
+      });
+      await p.goto(`${B}/welcome`, { waitUntil: "load" });
+      return p;
+    };
+    // welcome.js has run (the block is live) and the feed's answer, or its failure, is drawn
+    const answered = p => waitFor(p, () => { const l = document.getElementById("wlLive"); return l?.getAttribute("aria-live") === "polite" && !!l.textContent && !l.textContent.includes("Checking"); });
+    // innerText, so each heading and line is its own words
+    const readLive = p => p.evaluate(() => {
+      const live = document.getElementById("wlLive"), flat = s => s.replace(/\s+/g, " ").trim();
+      const row = a => ({ type: a.querySelector(".pill")?.textContent ?? "", title: a.querySelector(".tt")?.textContent ?? "", when: a.querySelector(".stamp")?.textContent ?? "", href: a.getAttribute("href") });
+      return {
+        aria: live.getAttribute("aria-live"), text: flat(live.innerText), heads: [...live.querySelectorAll("h3")].map(h => h.textContent),
+        rows: [...live.querySelectorAll(".feed-row")].map(row), links: [...live.querySelectorAll("p a")].map(a => a.getAttribute("href")),
+        markup: live.querySelectorAll("img, script, b").length, ran: !!window.e2eRan,
+        checked: document.getElementById("wlChecked").textContent, wx: [...document.querySelectorAll("#wlWx .feed-row")].map(row),
+      };
+    });
+    const rowsText = s => s.rows.map(r => `${r.type} | ${r.title} | ${r.when} | ${r.href}`).join("; ");
+
+    // Warnings, watches and statements all show; of the notices, only the urgent ones. Text is drawn as text
+    {
+      const p = await openWelcome(375, FEED);
+      const why = await answered(p);
+      const s = await readLive(p);
+      const want = [
+        "Warning | Wind warning in effect, on Environment Canada | Until 7:19 p.m. | https://weather.gc.ca/",
+        "Statement | Special weather statement in effect, on Environment Canada |  | https://weather.gc.ca/",
+        "Halifax Water | Boil water advisory <img src=x onerror=\"window.e2eRan=1\"> for part of Bedford | Dec. 16, 11:19 a.m. | /#article-boil-water-bedford",
+        "Evacuation order | Evacuation order for one block | 1:05 p.m. | /#article-fire%2F1%3Fx",
+      ].join("; ");
+      ok(!why && s.heads.join(", ") === "Weather warnings, Urgent notices" && rowsText(s) === want, "welcome: the live block shows the warnings and only the urgent notices, each with its kind or status and time", why || rowsText(s));
+      ok(!why && s.markup === 0 && !s.ran, "welcome: feed text is drawn as text, never as markup", why || `${s.markup} elements, ran ${s.ran}`);
+      ok(!why && s.aria === "polite" && s.checked === "Checked at 1:19 p.m.", "welcome: the block is a polite live region, with the time it was checked", why || `${s.aria}; ${s.checked}`);
+      ok(!why && s.wx.length === 1 && s.wx[0].type === "3°C" && s.wx[0].title === "Light Rainshower, feels like 1°C" && s.wx[0].when === "12:59 p.m." && s.wx[0].href === "https://weather.gc.ca/", "welcome: the weather shows under it", why || JSON.stringify(s.wx));
+      const kept = await p.evaluate(() => ({ cookie: document.cookie, local: localStorage.length, session: sessionStorage.length }));
+      const cookies = await p.cookies();
+      ok(!p.e2eOther.length && !kept.cookie && !kept.local && !kept.session && !cookies.length, "welcome: no requests off the site but the fonts, no cookies and nothing stored", p.e2eOther.join(", ") || JSON.stringify(kept));
+
+      // The 5-minute check, brought round at once: the same answer at a later time redraws nothing in the live region, only
+      // the time it was checked; a new warning changes it
+      const recheck = () => p.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" }); // a page in the background can read as hidden
+        e2eSkip(5 * 60 * 1000 + 1000);
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await p.evaluate(() => { window.e2eMuts = 0; new MutationObserver(l => { window.e2eMuts += l.length; }).observe(document.getElementById("wlLive"), { childList: true, subtree: true, characterData: true, attributes: true }); });
+      p.e2eFeed = { ...FEED, generatedAt: "2026-12-17T13:24:35-04:00" };
+      await recheck();
+      let again = await waitFor(p, () => document.getElementById("wlChecked").textContent === "Checked at 1:24 p.m.");
+      const same = await p.evaluate(() => window.e2eMuts);
+      ok(!again && p.e2eAsked === 2 && same === 0, "welcome: asking again with nothing new leaves the live region alone, and updates the time", again || `asked ${p.e2eAsked}, ${same} changes`);
+      p.e2eFeed = { ...FEED, generatedAt: "2026-12-17T13:29:35-04:00", warnings: [...FEED.warnings, { kind: "Watch", title: "Rainfall watch in effect", until: null }] };
+      await recheck();
+      again = await waitFor(p, () => document.querySelectorAll("#wlLive .feed-row").length === 5);
+      ok(!again && await p.evaluate(() => window.e2eMuts) > 0, "welcome: a new warning changes the live region", again);
+      await p.close();
+    }
+
+    // None, a part we don't know, and no answer at all
+    {
+      const cases = [
+        [NONE, s => s.text === "No weather warnings or urgent notices right now." && !s.rows.length && s.checked === "Checked at 1:19 p.m.", "with none, it says so, with the time checked"],
+        [{ ...FEED, warnings: null, notices: [] }, s => s.text === "Weather warnings Weather warnings couldn't be checked just now. See Environment Canada. Urgent notices No urgent notices right now."
+          && s.links.join(" ") === "https://weather.gc.ca/" && !/No weather warnings/.test(s.text), "with warnings null, it says they couldn't be checked, never none"],
+        [{ ...FEED, warnings: [], notices: null }, s => s.text === "Weather warnings No weather warnings right now. Urgent notices Urgent notices couldn't be checked just now. See hfxALERT."
+          && s.links.join(" ") === "https://halifax.ca/hfxalert", "with notices null, it says they couldn't be checked, never none"],
+        ["fail", s => s.text === "We couldn't check for weather warnings and urgent notices just now. Check Environment Canada and hfxALERT directly."
+          && s.links.join(" ") === "https://weather.gc.ca/ https://halifax.ca/hfxalert" && /^Tried at /.test(s.checked) && !s.wx.length, "when the feed fails, it says so and links to Environment Canada and hfxALERT"],
+      ];
+      for (const [feed, good, what] of cases) {
+        const p = await openWelcome(375, feed);
+        const why = await answered(p);
+        const s = await readLive(p);
+        ok(!why && good(s), `welcome: ${what}`, why || `${s.text} | ${s.links.join(" ")} | ${s.checked}`);
+        await p.close();
+      }
+    }
+
+    // With scripts off, the live block says it needs JavaScript and links to the sources; the rest of the page is there
+    {
+      const p = await openWelcome(375, FEED, { js: false });
+      const s = await p.evaluate(() => ({ text: document.getElementById("wlLive").textContent.replace(/\s+/g, " ").trim(), links: [...document.querySelectorAll("#wlLive a")].map(a => a.getAttribute("href")), h1: document.querySelector("h1")?.textContent }));
+      ok(/^Live warnings need JavaScript\./.test(s.text) && s.links.join(" ") === "https://weather.gc.ca/ https://halifax.ca/hfxalert" && s.h1 === "Stay close to Halifax." && p.e2eAsked === 0,
+        "welcome: with scripts off, the live block says it needs JavaScript and links to the sources", JSON.stringify(s));
+      await p.close();
+    }
+
+    // The page's parts, headings and landmarks, and no sideways scroll at 320 and 375 (a long headline, and the failed case)
+    for (const w of [320, 375, 1280]) for (const feed of [FEED, "fail"]) {
+      const long = feed === "fail" ? feed : { ...FEED, notices: [{ ...FEED.notices[1], headline: "Evacuation order for the whole block between Spring Garden Road and Sackville Street, including the Halifax Central Library and every building beside it" }] };
+      const p = await openWelcome(w, long);
+      const why = await answered(p);
+      const s = await p.evaluate(() => {
+        const main = document.querySelector("main"), header = document.querySelector("body > header");
+        const href = sel => [...document.querySelectorAll(sel)].map(a => a.getAttribute("href"));
+        // Links inside a sentence (the sources named in a message) are text, not targets of their own
+        const small = [...document.querySelectorAll("main a:not(.wl-msg a), header a")].filter(a => { const r = a.getBoundingClientRect(); return r.width > 0 && r.height < 44; }).map(a => a.textContent.trim());
+        const h1 = document.querySelector("h1").getBoundingClientRect();
+        return {
+          h1s: document.querySelectorAll("h1").length, h1: document.querySelector("h1")?.textContent,
+          h2s: [...main.querySelectorAll("h2")].map(h => h.textContent).join(", "),
+          landmarks: !!header && !!main && !!document.querySelector("body > footer"),
+          gets: main.querySelectorAll(".wl-get li").length, hows: [...main.querySelectorAll(".wl-how h3")].map(h => h.textContent).join(", "),
+          create: href('a[data-wl="create"]'), signin: href('a[data-wl="signin"]'), headerSignin: href("header .wl-signin"),
+          straight: [...main.querySelectorAll("a")].filter(a => a.textContent === "Or go straight to TalkHalifax").map(a => a.getAttribute("href")),
+          privacy: [...document.querySelectorAll("a")].some(a => a.getAttribute("href") === "/#privacy"),
+          wide: document.documentElement.scrollWidth > innerWidth, small, clear: h1.top >= header.getBoundingClientRect().bottom,
+        };
+      });
+      const at = `welcome ${w}${feed === "fail" ? ", failed feed" : ""}`;
+      if (w === 375 && feed === FEED) {
+        ok(!why && s.h1s === 1 && s.h1 === "Stay close to Halifax." && s.h2s === "Right now in Halifax, What you get, How we work, Join TalkHalifax" && s.landmarks,
+          "welcome: one h1, the four sections in order, and header, main and footer", why || JSON.stringify(s));
+        ok(s.gets === 7 && s.hows === "Facts come from the official source, AI is labelled as AI, A person approves the news, We keep little about you" && s.privacy,
+          "welcome: What you get has its seven lines, How we work its four promises, with a link to Privacy", JSON.stringify(s));
+        ok(s.create.join(" ") === "/#signup /#signup" && s.signin.join(" ") === "/#profile /#profile" && s.headerSignin.join(" ") === "/#profile" && s.straight.join(" ") === "/",
+          "welcome: Create an account and Sign in, at the top and again at the end, go to the profile; Or go straight to TalkHalifax goes to /", JSON.stringify(s));
+      }
+      ok(!why && !s.wide && s.clear, `${at}: no sideways scroll, and the header covers nothing at the top`, why || JSON.stringify({ wide: s.wide, clear: s.clear }));
+      ok(!s.small.length, `${at}: every link in the header and the page is at least 44px tall`, s.small.join(", "));
+      await p.close();
+    }
+
+    // A tab left open overnight that can't reach the feed keeps the last answer, and says which day it was from
+    {
+      const p = await openWelcome(375, FEED);
+      let why = await waitFor(p, () => /^Checked at /.test(document.getElementById("wlChecked").textContent));
+      p.e2eFeed = "fail";
+      await p.evaluate(() => { window.e2eSkip(18 * 36e5); document.dispatchEvent(new Event("visibilitychange")); });
+      why = why || await waitFor(p, () => /Couldn't check again/.test(document.getElementById("wlChecked").textContent));
+      const t = await p.evaluate(() => ({ checked: document.getElementById("wlChecked").textContent, rows: document.getElementById("wlLive").textContent.includes("Wind warning") }));
+      ok(!why && /^Checked at [A-Z][a-z]+\.? \d+, .+\. Couldn't check again/.test(t.checked) && t.rows, "welcome: after a night with no answer, the last warnings stay, dated", why || JSON.stringify(t));
+      await p.close();
+    }
+
+    // On a phone the warnings come before the first sign-up; from 1024px they sit beside it
+    for (const w of [375, 1280]) {
+      const p = await openWelcome(w, NONE);
+      const o = await p.evaluate(() => { const top = s => document.querySelector(s).getBoundingClientRect(); return { now: top("#wlNow").top, join: top(".wl-join-top").top, nowLeft: top("#wlNow").left, joinLeft: top(".wl-join-top").left, dom: !!(document.getElementById("wlNow").compareDocumentPosition(document.querySelector(".wl-join-top")) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+      ok(o.dom && (w < 1024 ? o.now < o.join : o.nowLeft > o.joinLeft), `welcome: at ${w}px the warnings come ${w < 1024 ? "before" : "beside"} the first sign-up`, JSON.stringify(o));
+      await p.close();
+    }
+
+    // Sign in lands on the profile's Sign in tab, and Create an account on its Create account tab (#signup)
+    for (const which of ["signin", "create"]) {
+      const p = await openWelcome(375, NONE);
+      let why = await tryClick(p, `.wl-join-top a[data-wl="${which}"]`);
+      why = why || await waitFor(p, () => location.pathname === "/" && location.hash === "#profile" && document.getElementById("profile")?.hidden === false && !!document.querySelector('#profile [data-mode="login"]'));
+      const want = which === "signin" ? "login:true signup:false" : "login:false signup:true";
+      const tabs = await p.evaluate(() => [...document.querySelectorAll("#profile [data-mode]")].map(b => `${b.dataset.mode}:${b.getAttribute("aria-selected")}`).join(" "));
+      ok(!why && tabs === want, `welcome: ${which === "signin" ? "Sign in lands on the profile's Sign in tab" : "Create an account lands on the profile's Create account tab"}`, why || tabs);
+      await p.close();
+    }
+
+    // The service worker: a visit to /welcome is saved under its own name and leaves the app's saved "/" alone. Offline, each
+    // opens as itself: /welcome as the landing page (its live block says it couldn't check), / as the app
+    {
+      const ctx = await browser.createBrowserContext();
+      let worker = null;
+      try {
+        const p = await ctx.newPage();
+        p.on("pageerror", e => errors.push(`/welcome through the service worker: ${e.message}`));
+        await p.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
+        await p.goto(`${B}/`, { waitUntil: "load" });
+        let why = await waitFor(p, () => !!navigator.serviceWorker?.controller);
+        await p.goto(`${B}/?again`, { waitUntil: "load" }); // through the worker, so "/" is saved
+        const saved = () => p.evaluate(async () => {
+          const shell = (await caches.keys()).find(n => n.endsWith("-shell"));
+          const c = shell ? await caches.open(shell) : null;
+          const text = async k => { const r = c ? await c.match(k) : null; return r ? await r.text() : ""; };
+          return { shell, app: await text("/"), welcome: await text("/welcome") };
+        });
+        const before = await saved();
+        const res = await p.goto(`${B}/welcome`, { waitUntil: "load" });
+        why = why || await waitFor(p, () => document.querySelector("h1")?.textContent === "Stay close to Halifax.");
+        // A deliberate pause, not a wait for data: it gives a wrong save time to happen, so finding none proves none was made
+        await wait(300);
+        const after = await saved();
+        ok(!why && res?.fromServiceWorker() === true && /^th-v10-/.test(after.shell ?? "") && before.app.includes("<title>TalkHalifax</title>") && after.app === before.app && after.welcome.includes(`<title>${TITLE}</title>`),
+          "welcome: through the service worker, /welcome is saved under its own name and the app's saved page is untouched", why || `${after.shell}; app ${before.app.length} then ${after.app.length}; welcome ${after.welcome.length}`);
+
+        const target = await ctx.waitForTarget(t => t.type() === "service_worker" && t.url() === `${B}/sw.js`, { timeout: 5000 });
+        worker = await target.createCDPSession();
+        await worker.send("Network.enable");
+        await worker.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+        await p.setOfflineMode(true);
+        await p.goto(`${B}/welcome?offline`, { waitUntil: "load" });
+        let off = await waitFor(p, () => document.querySelector("h1")?.textContent === "Stay close to Halifax." && /couldn't check/.test(document.getElementById("wlLive")?.textContent ?? ""));
+        ok(!off && !await p.evaluate(() => !!document.getElementById("home")), "welcome: offline, /welcome opens as the landing page, saying it couldn't check", off);
+        await p.goto(`${B}/?offline`, { waitUntil: "load" });
+        off = await waitFor(p, () => !!document.getElementById("home") && !document.getElementById("wlLive"));
+        ok(!off, "welcome: offline after visiting /welcome, / still opens as the app", off);
+      } catch (e) { ok(false, "welcome: the service worker checks ran", String(e?.message ?? e).split("\n")[0]); }
+      await worker?.detach().catch(() => {});
+      await ctx.close().catch(() => {});
+    }
+  }
+
   ok(!errors.length, "no script errors", errors.slice(0, 5).join("; "));
 
   // An open page reports its anonymous counts
