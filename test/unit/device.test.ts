@@ -424,12 +424,23 @@ describe("urgent and over, the same as the site's alert bar", () => {
   const SECTIONS = ["City Hall", "Halifax Water", "halifax water", "Fire and emergency", "Emergency management", "Police", "Road closures", "Transportation", "Winter operations", "Water", "Halifax Transit", "Province", "Campfire permits", ""];
   const HEADLINES = ["Boil water advisory for Bedford", "BOIL-WATER notice", "Boil order for one street", "Boiler replacement closes the pool", "Water quality advisory", "One Street - Emergency Water Service Shut Down",
     "Police look for missing man", "Missing youth located", "Dismissing a rumour", "Evacuation of two streets", "Residents evacuated", "Re-evacuated area", "Shelter in place in Dartmouth", "Shelter in place lifted",
-    "Fire on Barrington Street", "Firefighters recruiting", "Campfire Lane closed for paving", "Fire hydrant flushing in Bedford", "Hazmat crews on scene", "Non-emergency line is down", "Emergencyline test", "Emergency alert test",
+    "Fire on Barrington Street", "Firefighters recruiting", "Shots fired at a Williamswood home", "Firearm charges laid", "Fireworks at the waterfront", "House fire on Main Street", "Fires in two buildings", "Fire-damaged home", "Firefighting crews on scene", "Wildfire near Tantallon", "Wildfires burning in two counties", "Campfire Lane closed for paving", "Fire hydrant flushing in Bedford", "Hazmat crews on scene", "Non-emergency line is down", "Emergencyline test", "Emergency alert test",
     "Overnight parking ban in effect", "Snow clearing on Main Street", "Water main work on Quinpool Road", "Ferry cancelled", "Ferry canceled", "Lane closure on Robie Street", "Bridge reopened", "Overnight work", "Work is over",
     "Robie Street closure ended", "Homicide arrest, suspect charged", "9,884 customers without power", "Wind warning in effect", "City offices closed", "Final update: road flooding", "Resolved: outage", "Power restored to some of Bedford", "Paving completed on one street", ""];
   const LABELS = ["", "Ongoing", "Upcoming", "Scheduled", "Scheduled time over", "Lifted", "Final update", "Resolved", "Reopened", "Located", "Cancelled", "Canceled", "Ended", "Restored", "Completed", "Update"];
   // The one deliberate difference: these statuses are over here unless it's urgent, while the site still lists the notice
   const STRICTER = ["Restored", "Completed"];
+  it("calls a fire or wildfire urgent, but not shots fired, firearms or fireworks (#198)", () => {
+    const site = (headline: string) => { const n = { section: "Police", headline, statusLabel: "" }; return noticeSeverity(n, noticeType(n)); };
+    for (const h of ["Two men arrested and charged after shots fired at a Williamswood home", "Firearm charges laid", "Fireworks at the waterfront"]) {
+      expect(onAlertBar("Police", h), h).toBe(false);
+      expect(site(h), h).not.toBe("urgent");
+    }
+    for (const h of ["House fire on Main Street", "Fires in two buildings", "Fire-damaged home", "Firefighters battle a blaze", "Wildfire near Tantallon"]) {
+      expect(onAlertBar("Police", h), h).toBe(true);
+      expect(site(h), h).toBe("urgent");
+    }
+  });
   it("agrees with notices.js on every mix of section, headline and label, but for the statuses Restored and Completed", () => {
     const seen = new Set<string>();
     for (const section of SECTIONS) for (const headline of HEADLINES) for (const statusLabel of LABELS) {

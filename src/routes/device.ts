@@ -102,7 +102,7 @@ const DONE_STATUS = /\b(restored|completed)\b/i;
 export const saysOver = (status: string, headline: string, urgent: boolean) => RESOLVED.test(status) || RESOLVED.test(headline) || (!urgent && DONE_STATUS.test(status));
 export function onAlertBar(section: string, headline: string): boolean {
   if (/boil[- ]water|missing|evacuat|shelter in place/i.test(headline)) return true;
-  return section.toLowerCase() !== "halifax water" && (/fire|emergenc/i.test(section) || /\b(fire|evacuat|emergency|hazmat)/i.test(headline));
+  return section.toLowerCase() !== "halifax water" && (/fire|emergenc/i.test(section) || /\b(fires?\b|wildfires?\b|firefight|evacuat|emergency|hazmat)/i.test(headline));
 }
 
 interface NoticeRow { id: string; section: string; status_label: string; headline: string; published_at: string; developing_since: string | null; starts_at: string | null; ends_at: string | null; superseded_by: string | null }
