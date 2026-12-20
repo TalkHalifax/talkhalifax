@@ -4,8 +4,9 @@
 // Chrome at 375x812 (phone) and 1280x800, each with and without reduced motion: four PNGs per route.
 // --dark adds each shot again in dark mode; --mid adds an 800x1000 width with the same variants.
 //   node test/e2e/look.mjs [--dark] [--mid] <route> [<route>...]   e.g. node test/e2e/look.mjs --dark root notices article-look-developing
-// A route is a bare word (root is /, any other word w is /#w), '#...' (quote it in bash) or /... (not from Git Bash,
-// which rewrites it into a Windows path). No hosts, URLs, dots or colons. Each page is shot once.
+// A route is a bare word (root is /, welcome is the landing page /welcome, any other word w is /#w), '#...' (quote it in
+// bash) or /... (not from Git Bash, which rewrites it into a Windows path). No hosts, URLs, dots or colons. Each page is
+// shot once.
 // It never reaches production. The browser may reach only localhost; every other request is blocked and listed, as is
 // /api/transit/. The local Worker's own outbound calls are not blocked.
 // Files go to .agent-tmp/look/<slug>-<375|800|1280>[-dark][-reduced].png under the current folder, overwritten each run.
@@ -19,16 +20,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
 
+// Pages of their own, outside the app, by a bare word: a route that starts with / can't be given from Git Bash (it
+// becomes a Windows path) or by an agent (the guard reads it as a path outside the repository)
+const PAGES = { welcome: "/welcome" };
 // Every route is normalised to its /... form; the page URL is always B + that
 const toRoute = a => /^\/[#a-z0-9\/_?=&-]*$/.test(a) ? a
   : /^#[a-z0-9\/_?=&-]*$/.test(a) ? "/" + a
-  : /^[a-z0-9-]+$/.test(a) ? (a === "root" ? "/" : "/#" + a)
+  : /^[a-z0-9-]+$/.test(a) ? (a === "root" ? "/" : PAGES[a] ?? "/#" + a)
   : null;
 const args = process.argv.slice(2);
 const dark = args.includes("--dark"), mid = args.includes("--mid");
 const given = args.filter(a => a !== "--dark" && a !== "--mid").map(toRoute);
 if (!given.length || given.includes(null)) {
-  console.error("usage: node test/e2e/look.mjs [--dark] [--mid] <route> [<route>...]   routes: root, home, notices, article-<id> (= /#<word>), or /#... and '#...'");
+  console.error("usage: node test/e2e/look.mjs [--dark] [--mid] <route> [<route>...]   routes: root, welcome (= /welcome), home, notices, article-<id> (= /#<word>), or /#... and '#...'");
   process.exit(2);
 }
 const routes = [...new Set(given.map(r => r === "/#" ? "/" : r))]; // "/#" is the same page as "/"
@@ -280,7 +284,9 @@ try {
       try {
         const res = await p.goto(B + route, { waitUntil: "load" });
         if (!res || res.status() >= 400) { bad = true; notes.push(`${tag}: main response ${res ? `HTTP ${res.status()}` : "missing"}`); }
-        await p.waitForSelector("main > section.view:not([hidden])", { timeout: 10000 }).catch(() => notes.push(`${tag}: no view showed`));
+        // The app shows one view; a page of its own (PAGES) has no views, so its main is enough
+        const shown = Object.values(PAGES).includes(route) ? "main" : "main > section.view:not([hidden])";
+        await p.waitForSelector(shown, { timeout: 10000 }).catch(() => notes.push(`${tag}: no view showed`));
         await p.evaluate(() => document.fonts.ready.then(() => {}));
         await wait(1500);
         await toTop(p);

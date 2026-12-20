@@ -8,7 +8,7 @@ import { allNotices, renderNotices } from "./views/notices.js";
 import { articleHTML, fetchStory, renderArticle, wireStageTools, loadComments, shareStory } from "./views/article.js";
 import { renderUser } from "./views/user.js";
 import { renderReset } from "./views/reset.js";
-import { renderProfile } from "./views/profile.js";
+import { renderProfile, setAuthMode } from "./views/profile.js";
 
 const TZ = "America/Halifax";
 const $ = s => document.querySelector(s);
@@ -255,6 +255,8 @@ function show(v) {
   else if (v.startsWith("transit")) { S.transitRoute = decodeURIComponent(v.slice(8)); v = "transit"; }
   // Alerts are a section of the profile, so old #alerts links land there
   else if (v === "alerts") { toAlerts = true; v = "profile"; }
+  // Create an account, from the landing page: the profile, opened on its Create account tab
+  else if (v === "signup") { setAuthMode("signup"); v = "profile"; }
   else if (!VIEWS.includes(v)) v = "home";
   if (v !== "article") { S.article = null; chatOpen = false; leaveRoom(); }
   if (v !== "transit") window.THTransit?.close();
