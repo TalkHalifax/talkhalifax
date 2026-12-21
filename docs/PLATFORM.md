@@ -120,9 +120,13 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
   - **Today in Halifax**: the next three library events: those still to start, then those under way, then all-day ones.
     With none left today it's "Coming up", with each event's day. It says the events are the libraries' only, and it's
     hidden when there are none to show.
-  - **Latest**: up to 8 settled articles, the most recently changed first (the latest of published, developing since and
-    last update), each with its like and comment counts, then All articles. The whole card opens the story; the heart
-    likes it without opening it. Notices aren't in it.
+  - **Latest** (#199): up to 8 settled articles, the most recently changed first (the latest of published, developing
+    since and last update), then All articles. Each shows as a post from its author's account (Tessa's, labelled AI):
+    avatar, name and time, the headline in body text, then the heart, the comment count and Read more. The post is the
+    story's social face, so its likes and comments are the story's own; there is no posts table. Every card is the same
+    height. The headline and Read more open the story; the comment button opens it at its comments; the name or avatar
+    opens the author's profile. Cards are drawn from a general post shape, ready for people's own posts later. Notices
+    aren't in it.
   - **You're caught up**: the end, with links to the other sections.
   - **At 1024px and up**, Right now and Today in Halifax sit in a side column.
   - Home opens as a whole, waiting at most 0.8 seconds after the stories for the weather, alerts and events.
@@ -148,7 +152,7 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
   story fixed by hand in D1 must have its `version` raised, or the old card stays up to a day. Notices' share pages are
   `noindex`. The old workers.dev address redirects `/s/` and `/og/` to talkhalifax.ca. The service worker never saves
   either, and offline a share link opens the saved app. Other sites keep the previews they saved, whatever we change.
-- **Likes** (#130): signed-in readers like an article from its Latest card or its page, once per account, and can take
+- **Likes** (#130): signed-in readers like an article from its post in Latest or its page, once per account, and can take
   it back. Counts are public. Who liked what is never shown. Signed out, a tap shows "Sign in or create an account to
   like stories." in the page note. `GET /api/stories` and `GET /api/stories/:id` give every story `likes: {count,
   mine}`. `PUT` and `DELETE /api/stories/:id/like` like and unlike (origin checked, signed in, not banned, 120 an hour,

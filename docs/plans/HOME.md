@@ -22,7 +22,7 @@ Home becomes a set of blocks. On a phone, top to bottom:
 2. **Right now.** Weather, then the notices that matter today.
 3. **Developing.** Stories still moving, with their live chats.
 4. **Today in Halifax.** The next three events.
-5. **Latest.** A short list of settled stories.
+5. **Latest.** A short feed of settled stories, each a post from the journalist's account.
 6. **You're caught up.** The page ends, with links to everything else.
 
 On a desktop, Right now and Today in Halifax sit in the side column.
