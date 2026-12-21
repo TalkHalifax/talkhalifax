@@ -976,6 +976,14 @@ try {
               && likes.length === 1 && likes[0].dataset.like === id && !likes[0].hasAttribute("data-article")
               && getComputedStyle(text, "::after").content === "none";
           }),
+          // #199: Read more and the comment button are described by their post's text, so eight of them don't sound alike
+          described: lcs.map(c => {
+            const text = c.querySelector(".post-text"), desc = b => {
+              const ids = (b?.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+              return ids.map(i => document.getElementById(i)?.textContent.trim() ?? "").join(" ");
+            };
+            return { text: text?.textContent.trim() ?? "", more: desc(c.querySelector(".post-more")), cmts: desc(c.querySelector(".post-cmts")), moreName: c.querySelector(".post-more")?.textContent.trim() ?? "" };
+          }),
           stampFonts: lcs.map(c => { const t = c.querySelector(".post-at"); return t ? getComputedStyle(t).fontFamily : ""; }),
           bodyFont: getComputedStyle(document.body).fontFamily,
           firstTitle: document.querySelector("#feed .post-text")?.textContent.trim() ?? "",
@@ -1022,6 +1030,7 @@ try {
         ok(good, `${label}: each post has its author's name and the AI label, with a profile link only for an author who has one`, JSON.stringify(home.authors));
       }
       ok(home.cmLabels.length === LATEST_IDS.length && home.cmLabels.every(l => /^\d+ comments?\. Open the comments$/.test(l)), `${label}: each comment button says its count and that it opens the comments`, home.cmLabels.join(" | "));
+      ok(home.described.length === LATEST_IDS.length && home.described.every(d => d.text && d.more === d.text && d.cmts === d.text && d.moreName === "Read more"), `${label}: each post's Read more and comment button are described by its text, and Read more still reads Read more`, JSON.stringify(home.described));
       ok(home.cardIds.length === LATEST_IDS.length && home.taps.length === 0, `${label}: every control in a post card taps at 44px`, JSON.stringify(home.taps));
       // #191: Right now shows at every width, so its contents are checked at both
       ok(home.railHeads === JSON.stringify(["Weather", "Weather watches and statements", "Notices"]), `${label}: the Right now heads are Weather, watches and statements, then Notices`, home.railHeads);

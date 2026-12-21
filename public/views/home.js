@@ -326,7 +326,7 @@ function postCard(p) {
   return `<article class="post" aria-labelledby="${esc(dom)}">
     <div class="post-head">${who}${a.ai ? '<span class="role post-ai">AI</span>' : ""}<time class="post-at"${dt(p.at)}>${esc(postStamp(p))}</time></div>
     <button type="button" class="post-text" id="${esc(dom)}" data-article="${esc(id)}" data-part="text">${esc(p.text)}</button>
-    <div class="post-acts">${likeButton({ id, likes: p.likes })}<button type="button" class="cmts post-cmts" data-article="${esc(id)}" data-part="comments" aria-label="${esc(plural(n, "comment", "comments"))}. Open the comments">${BUBBLE_SVG}<b>${esc(n)}</b></button><button type="button" class="post-more" data-article="${esc(id)}" data-part="more">Read more</button></div>
+    <div class="post-acts">${likeButton({ id, likes: p.likes })}<button type="button" class="cmts post-cmts" data-article="${esc(id)}" data-part="comments" aria-label="${esc(plural(n, "comment", "comments"))}. Open the comments" aria-describedby="${esc(dom)}">${BUBBLE_SVG}<b>${esc(n)}</b></button><button type="button" class="post-more" data-article="${esc(id)}" data-part="more" aria-describedby="${esc(dom)}">Read more</button></div>
   </article>`;
 }
 
