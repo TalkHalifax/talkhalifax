@@ -1,4 +1,4 @@
-import { $, esc, fmt, hm as fmtHm, shortDate as fmtShortDate, fullDate, S, tms, loadingMsg, reducedMotion, likeButton } from "../app.js";
+import { $, esc, fmt, hm as fmtHm, shortDate as fmtShortDate, fullDate, S, tms, loadingMsg, reducedMotion, likeButton, avatar } from "../app.js";
 import { allNotices, noticeType, noticeSeverity } from "./notices.js";
 
 // ---------- Home ----------
@@ -49,9 +49,11 @@ const changed = x => x.version > 1 && x.lastUpdate;
 const stampAt = x => (changed(x) ? x.lastUpdate : x.publishedAt);
 const stamp = x => { const w = when(stampAt(x)); return w ? (changed(x) ? "Updated " : "Published ") + w : ""; };
 
-/** What a link or button on Home is for, so it can be found again once its region is redrawn: a heart's or card's story, a
- *  data-keep name (things that aren't stories), or the page it goes to. */
-const keyOf = el => el.dataset.like ? "like:" + el.dataset.like : el.dataset.article ? "story:" + el.dataset.article
+/** What a link or button on Home is for, so it can be found again once its region is redrawn: a heart's or card's story
+ *  (with its data-part on a post, whose text, comment button and Read more all open the same story), a data-keep name
+ *  (things that aren't stories, and a post's author), or the page it goes to. */
+const keyOf = el => el.dataset.like ? "like:" + el.dataset.like
+  : el.dataset.article ? "story:" + el.dataset.article + (el.dataset.part ? ":" + el.dataset.part : "")
   : el.dataset.keep ? "keep:" + el.dataset.keep : el.dataset.go ? "go:" + el.dataset.go : "";
 /** Puts html in box. If something in it had focus and is still there after, it keeps focus, and the page doesn't scroll. */
 function setHTML(box, html) {
@@ -283,20 +285,57 @@ const latestOrder = (a, b) => updated(b) - updated(a) || byPublished(a, b) || (a
 /** What Latest shows. Developing reads it too, to know whether Latest is empty. */
 const latestStories = () => S.stories.filter(x => x.kind === "article" && x.stage === "archived").sort(latestOrder).slice(0, LATEST_MAX);
 
-/** A Latest card's heart and comment count. Site's likeButton builds the heart (and escapes the id). */
-function latestCounts(x) {
-  const cmts = count(x.comments?.count);
-  return `${likeButton(x)}<span class="cmts" role="img" aria-label="${esc(plural(cmts, "comment", "comments"))}">${BUBBLE_SVG}<b>${esc(cmts)}</b></span>`;
+// ---------- Posts: what Latest shows, one card per post ----------
+// A post is { key, author: { id, name, avatar, ai }, at, edited, text, open: { article: id }, likes, comments }:
+// - key: unique on the page, stable across redraws ("story:<id>" for a story)
+// - author: who posted it; id is null for an author with no profile (the card then has no profile link). ai labels an agent
+// - at: when it was posted, or last changed when edited is true
+// - text: what the post says, shown as plain text
+// - open: what Read more opens: { article: id } is a story page. The heart likes, and the comment button opens the
+//   comments of, that same thing
+// - likes: { count, mine }; comments: a count
+// Only an adapter knows where a post came from: storyPost for a settled article. People's own posts will need only one
+// more adapter.
+
+/** A settled article as a post from its author's account: the story's social face. Its like and comments are the story's. */
+const storyPost = x => ({
+  key: "story:" + x.id,
+  author: x.author && x.author.id ? { id: x.author.id, name: x.author.name || "TalkHalifax", avatar: null, ai: true } : { id: null, name: "TalkHalifax", avatar: null, ai: true },
+  at: stampAt(x),
+  edited: !!changed(x),
+  text: x.headline || "",
+  open: { article: x.id },
+  likes: x.likes,
+  comments: count(x.comments?.count),
+});
+
+/** The time on a post in Halifax time, as the story stamp words it: "Published Nov 20, 3:15 pm", or "Updated …". */
+const postStamp = p => { const w = when(p.at); return w ? (p.edited ? "Updated " : "Published ") + w : ""; };
+
+/** One post card. Its four actions are separate controls: the author (profile), the text and Read more (open it), the
+ *  heart (likeButton, from app.js) and the comment button (open it at its comments). data-part keeps the three that open
+ *  the same thing apart, for keyOf and for app.js, which lands the comment button's story at its comments. */
+function postCard(p) {
+  const id = p.open.article, a = p.author || { id: null, name: "TalkHalifax", ai: true };
+  const name = a.name || "Someone", dom = "post-" + String(p.key).replace(/[^\w-]/g, "-");
+  const face = avatar({ id: a.id || name, name, avatar: a.avatar });
+  const who = a.id
+    ? `<span class="post-av" data-user="${esc(a.id)}">${face}</span><button type="button" class="post-name" data-user="${esc(a.id)}" data-keep="${esc("author:" + p.key)}" aria-label="${esc(name)}'s profile">${esc(name)}</button>`
+    : `<span class="post-av">${face}</span><span class="post-name">${esc(name)}</span>`;
+  const n = count(p.comments);
+  return `<article class="post" aria-labelledby="${esc(dom)}">
+    <div class="post-head">${who}${a.ai ? '<span class="role post-ai">AI</span>' : ""}<time class="post-at"${dt(p.at)}>${esc(postStamp(p))}</time></div>
+    <button type="button" class="post-text" id="${esc(dom)}" data-article="${esc(id)}" data-part="text">${esc(p.text)}</button>
+    <div class="post-acts">${likeButton({ id, likes: p.likes })}<button type="button" class="cmts post-cmts" data-article="${esc(id)}" data-part="comments" aria-label="${esc(plural(n, "comment", "comments"))}. Open the comments">${BUBBLE_SVG}<b>${esc(n)}</b></button><button type="button" class="post-more" data-article="${esc(id)}" data-part="more">Read more</button></div>
+  </article>`;
 }
-/** A Latest card: it opens from .lc-open only, so the heart beside it never opens the story. */
-const latestCard = x => `<div class="latest-card"><button type="button" class="lc-open" data-article="${esc(x.id)}"><span class="tt">${esc(x.headline)}</span></button><time class="lc-stamp"${dt(stampAt(x))}>${esc(stamp(x))}</time><span class="lc-counts">${latestCounts(x)}</span></div>`;
 
 function drawLatest() {
   const sec = $("#feedSec"), box = $("#feed");
   if (!S.stories || !opened) { sec.hidden = true; setCards(box, ""); return; }
   const feed = latestStories();
   sec.hidden = !feed.length;
-  setCards(box, feed.map(latestCard).join(""));
+  setCards(box, feed.map(storyPost).map(postCard).join(""));
 }
 
 // ---------- The end: You're caught up ----------

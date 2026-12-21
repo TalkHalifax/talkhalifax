@@ -38,6 +38,7 @@ const S = {
   me: null, meKnown: false, providers: {}, stories: null, full: {}, weather: null, alerts: null, offline: false,
   sort: "active", current: "home", article: null, user: null, userFrom: null, users: {},
   events: null, // the library's events, for Home
+  toComments: null, // the story a post's comment button opened, which lands at its comments once they've rendered
   answered: {}, // which of stories, alerts, weather and events have answered or failed at least once (events is false
   // while the first request is out, and missing if Home hasn't asked): Home waits briefly for them
 };
@@ -76,7 +77,7 @@ function showNote(html, { error = false, near = null } = {}) {
   noteTimer = setTimeout(() => { note.innerHTML = ""; }, 6000);
 }
 
-// ---------- Likes: the heart on Latest cards and the story page ----------
+// ---------- Likes: the heart on Latest's post cards and the story page ----------
 const HEART_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19.5 4.6 12.1a4.6 4.6 0 0 1 6.5-6.5l.9.9.9-.9a4.6 4.6 0 0 1 6.5 6.5z"/></svg>';
 /** A like count from the API as a whole number, 0 when it's missing, negative or not a number (as count() in home.js). */
 const likeCount = v => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0; };
@@ -308,8 +309,9 @@ document.addEventListener("click", e => {
   if (l) { e.preventDefault(); toggleLike(l); return; }
   const sh = e.target.closest("[data-share]");
   if (sh) { shareStory(sh.dataset.share); return; }
+  // A post's comment button (data-part="comments") opens its story at the comments; anything else opens it at the top
   const a = e.target.closest("[data-article]");
-  if (a) { e.preventDefault(); return goTo("article-" + a.dataset.article); }
+  if (a) { e.preventDefault(); S.toComments = a.dataset.part === "comments" ? a.dataset.article : null; return goTo("article-" + a.dataset.article); }
   const p = e.target.closest("[data-user]");
   if (p) { e.preventDefault(); return goTo("user-" + p.dataset.user); }
   const g = e.target.closest("[data-go]");

@@ -158,40 +158,49 @@ header .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-cont
 .home-grid .more { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; margin-top: 4px; }
 .home-grid .more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
 .stamp { font-family: var(--f-mono); font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--ink-muted); white-space: nowrap; }
-/* Latest cards (#feed): one fixed height, so a 1- or 2-line headline gives the same card and the same tap target.
-   12 + 44 (two 22px headline lines) + 12 + the 1px line = 69px; the right column is the stamp (20), 4, the counts (20).
-   .lc-open's ::after stretches over the card, so the card is one target; the heart sits above it on its own layer. */
-.latest-card { position: relative; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 20px 20px; grid-template-areas: "title stamp" "title counts"; gap: 4px 16px; align-content: start; height: 69px; padding: 12px 0; border-bottom: 1px solid var(--line); }
-.lc-open { all: unset; grid-area: title; align-self: start; min-width: 0; cursor: pointer; }
-.lc-open::after { content: ""; position: absolute; inset: 0; }
-.latest-card .tt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; height: calc(2 * 1.375em); font-family: var(--f-display); font-weight: 600; font-size: 16px; line-height: 1.375; text-wrap: balance; overflow-wrap: anywhere; }
-.lc-open:hover .tt { text-decoration: underline; text-underline-offset: 3px; }
-/* all: unset beats the global focus rule, so the card's ring is drawn on the overlay, round the whole card */
-.lc-open:focus-visible { outline: none; }
-.lc-open:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
-.lc-stamp { grid-area: stamp; justify-self: end; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--f-body); font-size: 13px; font-weight: 600; line-height: 20px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.lc-counts { grid-area: counts; justify-self: end; display: inline-flex; align-items: center; column-gap: 16px; height: 20px; }
-/* The like heart, on Latest cards and the story page, and the story page's Share button: 20px to see, 44px to tap (the
-   padding and negative margin cancel) */
-.like, .share { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 12px 8px; margin: -12px -8px; line-height: 20px; color: var(--ink-muted); }
+/* Post cards (#feed): Latest's settled articles as posts from their author's account. Every part has a fixed height, so a
+   short and a long text give the same card: 14 + head 40 + 10 + text (3 lines of 22px at 560px and under, 2 above) + 10
+   + actions 20 + 14 + the 1px line = 175px on a phone, 153px from 561px up. No overlay: the card holds four actions, each
+   its own control with its own ring. */
+.post { box-sizing: border-box; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.post-head { display: grid; grid-template-columns: 40px minmax(0, max-content) auto minmax(0, 1fr); grid-template-rows: 20px 20px; grid-template-areas: "av name ai ." "av at at at"; column-gap: 8px; align-items: center; height: 40px; }
+.post-head > .post-av { grid-area: av; margin-right: 2px; }
+.post-av .av { width: 40px; height: 40px; font-size: 16px; }
+.post-av[data-user] { cursor: pointer; border-radius: 50%; }
+.post-name { grid-area: name; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--f-body); font-size: 15px; font-weight: 600; line-height: 20px; color: var(--ink); }
+button.post-name { all: unset; box-sizing: border-box; grid-area: name; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; font-family: var(--f-body); font-size: 15px; font-weight: 600; line-height: 20px; color: var(--ink); padding: 12px 0; margin: -12px 0; }
+button.post-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.post-head .post-ai { grid-area: ai; margin: 0; padding: 0 6px; font-size: 11px; line-height: 16px; }
+.post-at { grid-area: at; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--f-body); font-size: 13px; line-height: 20px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+/* The text: body type, not display. Clamped in a box always the same height, and it breaks anywhere rather than overflow */
+.post-text { all: unset; box-sizing: border-box; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; width: 100%; height: 44px; margin-top: 10px; cursor: pointer; font-family: var(--f-body); font-size: 15px; font-weight: 400; line-height: 22px; color: var(--ink); overflow-wrap: anywhere; }
+.post-acts { display: flex; align-items: center; column-gap: 24px; height: 20px; margin-top: 10px; }
+/* all: unset beats the global focus rule, so each control brings its own ring */
+button.post-name:focus-visible, .post-text:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
+@media (max-width: 560px) {
+  .post-text { -webkit-line-clamp: 3; height: 66px; }
+}
+/* The like heart, on post cards and the story page, the story page's Share button, and a post's comment button and Read
+   more: 20px to see, 44px to tap (the padding and negative margin cancel) */
+.like, .share, .post-cmts, .post-more { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 12px 8px; margin: -12px -8px; line-height: 20px; color: var(--ink-muted); }
 .like svg, .share svg, .cmts svg { flex: none; display: block; }
 .like b, .share b, .cmts b { font-family: var(--f-body); font-size: 12.5px; font-weight: 600; line-height: 20px; font-variant-numeric: tabular-nums; }
 .like[aria-pressed="true"] { color: var(--accent); }
 .like[aria-pressed="true"] svg, .like[aria-pressed="true"] svg * { fill: currentColor; }
 .share:hover { color: var(--ink); }
-.like:focus-visible, .share:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
-.latest-card .like { position: relative; z-index: 1; }
+.like:focus-visible, .share:focus-visible, .post-cmts:focus-visible, .post-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
 .cmts { display: inline-flex; align-items: center; gap: 5px; line-height: 20px; color: var(--ink-muted); }
+.post-cmts:hover { color: var(--ink); }
+/* Read more: at the right end of a post's actions */
+.post-more { margin-left: auto; margin-right: -8px; font-family: var(--f-body); font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.post-more:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Story page: the byline with the heart and Share beside it. "Link copied" shows under Share, beside the byline's second
    line, so nothing moves */
 .by-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 0 0 20px; }
 .by-row .byline { margin: 0; min-width: 0; }
 .by-acts { position: relative; flex: none; display: flex; justify-content: flex-end; gap: 16px; min-width: 80px; } /* room for "Link copied" (about 70px) where Share is alone */
 .share-said { position: absolute; top: 24px; right: 0; pointer-events: none; font-size: 12.5px; font-weight: 600; line-height: 20px; white-space: nowrap; color: var(--ink); }
-/* Phone: the headline above, the stamp and counts in one row below. 12 + 44 + 6 + 20 + 12 + 1 = 95px */
 @media (max-width: 560px) {
-  .latest-card { grid-template-rows: 44px 20px; grid-template-areas: "title title" "stamp counts"; gap: 6px 12px; height: 95px; }
-  .latest-card .lc-stamp { justify-self: start; }
   .by-row { margin-bottom: 18px; }
 }
 /* Page note: one short message for an action (the like heart), near the bottom of the screen and never over what was
@@ -591,6 +600,8 @@ header .wx:not([hidden]) + .hnav { margin-left: 0; }
 .comments-sec { max-width: 820px; margin: 44px auto 0; }
 .c-head2 { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 8px; border-bottom: 1px solid var(--ink); }
 .c-head2 h2 { font-family: var(--f-display); font-weight: 700; font-size: 22px; letter-spacing: -.02em; margin: 0; }
+/* A post's comment button lands here: clear of the sticky header */
+#cmH { scroll-margin-top: calc(env(safe-area-inset-top, 0px) + var(--hdr, 64px) + 16px); }
 .c-head2 span { font-size: 13px; color: var(--muted); }
 .c-compose { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; padding: 16px 0; }
 .c-compose textarea { width: 100%; min-height: 72px; resize: vertical; border: 1px solid var(--ink-faint); background: var(--field); border-radius: var(--radius-s); padding: 10px 12px; font: inherit; font-size: 15px; line-height: 1.45; }
