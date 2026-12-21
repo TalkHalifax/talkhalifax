@@ -120,6 +120,10 @@ async function fetchStory(id) {
 async function renderArticle(keepLink = false) {
   const v = $("#article");
   const id = S.article;
+  // Opened from a post's comment button: land at the comments once they've rendered (an article only; never on a later
+  // render of the same story)
+  const toComments = S.toComments === id;
+  S.toComments = null;
   if (!keepLink) shareByHand = null;
   v.classList.remove("wide");
   // Empty the page first, so a chat from before is gone for applyChatState (and the phone tab bar is back) whatever this
@@ -164,7 +168,7 @@ async function renderArticle(keepLink = false) {
       </section>`;
     wireStageTools();
     window.scrollTo({ top: 0 });
-    loadComments(id);
+    loadComments(id, toComments);
     return;
   }
 
@@ -241,10 +245,20 @@ function wireStageTools() {
 
 // ---------- Comments (Articles) ----------
 const CM = { list: [], replyTo: null, armed: null, armedTimer: null };
-async function loadComments(id) {
+/** land: bring the Comments heading into view and focus it once they've rendered, or once they've failed to (a post's
+ *  comment button). Focus goes to the heading, not the text box, so no phone keyboard opens. */
+async function loadComments(id, land = false) {
   try { CM.list = (await getJSON(`/api/stories/${encodeURIComponent(id)}/comments`)).comments; }
-  catch (e) { if ($("#cmList")) $("#cmList").innerHTML = `<li class="msg" style="border:0">Couldn't load comments.</li>`; return; }
+  catch (e) { if ($("#cmList")) $("#cmList").innerHTML = `<li class="msg" style="border:0">Couldn't load comments.</li>`; if (land) landAtComments(id); return; }
   if (S.article === id) renderComments();
+  if (land) landAtComments(id);
+}
+function landAtComments(id) {
+  const h = $("#cmH");
+  if (S.current !== "article" || S.article !== id || !h) return;
+  h.tabIndex = -1;
+  h.scrollIntoView({ block: "start" });
+  h.focus({ preventScroll: true });
 }
 function composeHTML(kind) {
   return `<div class="c-compose" data-kind="${kind}">
