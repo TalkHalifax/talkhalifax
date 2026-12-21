@@ -137,10 +137,15 @@ const SEED_API = [
 // ASCII, no quotes: q() doesn't escape them), the oldest in Latest, so it comes last (see LATEST_IDS below); and a
 // reader of its own for the signed-in heart, so the browser never touches the API checks' accounts.
 const LONG = "A long settled story about how the council voted on harbour ferry fares, bus routes, snow clearing budgets and new bike lanes across the whole Halifax region";
+// #199: e2e-long is written by an agent account of its own (provider newsroom, so the profile says AI), so its post card
+// has a profile link; the other two have no author and show as TalkHalifax. Its provider_sub isn't "journalist", so
+// the newsroom's own journalist (stories.ts journalist()) is still missing and nothing published here is credited to it.
 const SEED_LATEST = [
   apiStory("e2e-long", "archived", LONG, twoDaysBefore),
   apiUser("u_e2e_liker", "password", "e2e_liker", "E2E Liker", "member"),
   apiSession("s_e2e_liker", "u_e2e_liker", T + 864e5),
+  apiUser("u_e2e_writer", "newsroom", "e2e-writer", "Tessa Writer", "journalist"),
+  "UPDATE stories SET author_id = 'u_e2e_writer' WHERE id = 'e2e-long';",
 ].join(" ");
 // Four City Hall notices, none urgent and none at `now`, so "Right now" (the three notices at `now` fill it), the alert
 // bar, the LIVE count and Articles don't change. On Notices, e2e-notice-updated is current (City, info); e2e-notice-ended ("ended") and
@@ -303,17 +308,17 @@ try {
     ok(s.widths.length === 3 && s.widths.every(w => w >= 0.8 && w <= 0.9) && s.peeks && s.overflows, `${tag}: each swipe card is about 85% wide and the next one peeks in`, s.widths.map(w => w.toFixed(2)).join(", "));
     ok(s.before.fits && s.before.x === 0 && s.scrolled > 0 && s.after.fits && s.after.x === 0, `${tag}: scrolling the swipe row to its end scrolls only the row, never the page`, JSON.stringify({ before: s.before, after: s.after, scrolled: s.scrolled }));
   };
-  // #130: the Latest cards' heights, and how many lines e2e-article's and e2e-long's headlines take (the distinct line
-  // tops of the headline's text). One evaluate. No pixel value is pinned: only that every card is the same height.
+  // #130, #199: the post cards' heights, and how many lines e2e-article's and e2e-long's texts take (the distinct line
+  // tops of the text). One evaluate. No pixel value is pinned: only that every card is the same height.
   const latestHeights = p => p.evaluate(() => {
     const lines = id => {
-      const tt = document.querySelector(`#feed .lc-open[data-article="${id}"] .tt`);
+      const tt = document.querySelector(`#feed .post-text[data-article="${id}"]`);
       if (!tt) return 0;
       const range = document.createRange();
       range.selectNodeContents(tt);
       return new Set([...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).map(r => Math.round(r.top))).size;
     };
-    return { heights: [...document.querySelectorAll("#feed .latest-card")].map(c => c.offsetHeight), short: lines("e2e-article"), long: lines("e2e-long") };
+    return { heights: [...document.querySelectorAll("#feed .post")].map(c => c.offsetHeight), short: lines("e2e-article"), long: lines("e2e-long") };
   });
   const sameHeights = h => h.heights.length === LATEST_IDS.length && h.heights.every(x => x > 0 && x === h.heights[0]) && h.short === 1 && h.long >= 2;
   const heightsText = h => `heights ${h.heights.join("/")}; lines ${h.short} and ${h.long}`;
@@ -520,7 +525,7 @@ try {
       // All articles ends Latest at every width: 44px, opens Articles, and goes when Latest does (criterion 9)
       {
         const p = await open("home");
-        await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
+        await p.waitForFunction(n => document.querySelectorAll("#feed .post").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
         const ALL = '#feedSec a.more[href="#articles"][data-go="articles"]';
         const got = await p.evaluate(async sel => {
           try {
@@ -618,7 +623,7 @@ try {
             if (why || b.current !== go) bad.push(`${go}: ${why || barText(b)}`);
           }
           ok(!bad.length, `${label}: each tab opens its section and becomes the current one; You opens the profile`, bad.join("; "));
-          await p.waitForSelector("#feed .latest-card", { timeout: 10000 }).catch(() => {});
+          await p.waitForSelector("#feed .post", { timeout: 10000 }).catch(() => {});
           const from = await p.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); return scrollY; });
           const why = (await tryClick(p, '#tabBar [data-go="home"]')) || await p.waitForFunction(() => scrollY === 0, { timeout: 5000 }).then(() => "", () => "it didn't go to the top");
           ok(!why && from > 0, `${label}: tapping the current tab goes to the top`, why || `from ${from}px`);
@@ -928,14 +933,14 @@ try {
       // #62 T2, filled by build 3: Home fills and shows its Developing pins, its Latest feed and its "Right now" rail
       await p.waitForSelector('#pins [data-article="e2e-developing"]', { timeout: 5000 }).catch(() => {});
       await p.waitForFunction(() => document.querySelectorAll("#railBody h3").length === 3, { timeout: 10000 }).catch(() => {});
-      await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
+      await p.waitForFunction(n => document.querySelectorAll("#feed .post").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
       const home = await p.evaluate(() => {
         const shown = id => { const el = document.getElementById(id); return !!el && el.hidden === false && el.getBoundingClientRect().height > 0; };
         const stamped = el => { const t = el.querySelector("time.stamp[datetime]"); return !!t && Number.isFinite(Date.parse(t.getAttribute("datetime"))); };
         const pins = document.getElementById("pins"), leads = [...document.querySelectorAll("#pins .card.lead")];
         const cards = [...document.querySelectorAll("#pins .card[data-article]")];
         const feed = [...document.getElementById("feed").children];
-        const lcs = [...document.querySelectorAll("#feed .latest-card")];
+        const lcs = [...document.querySelectorAll("#feed .post")];
         const rail = document.getElementById("railBody");
         const wx = rail.querySelector('a.feed-row[href="https://weather.gc.ca/"][target="_blank"][rel="noopener"]');
         const notices = [...rail.querySelectorAll("a.feed-row[data-article]")];
@@ -950,25 +955,48 @@ try {
           pinCards: cards.length,
           pinFt: cards.every(c => { const s = c.querySelector(".ft > .ft-start"); return !!s && stamped(s) && !!s.querySelector(".pill"); }),
           pinViewers: cards.every(c => !!c.querySelector(".ft-start + .viewers")),
-          feedKids: feed.length, feedCardsOnly: feed.every(el => el.matches("div.latest-card")),
+          feedKids: feed.length, feedCardsOnly: feed.every(el => el.matches("article.post")),
           feedRows: document.querySelectorAll("#feed .feed-row").length, feedCards: document.querySelectorAll("#feed .card").length,
-          cardIds: lcs.map(c => c.querySelector(".lc-open")?.dataset.article ?? ""),
+          cardIds: lcs.map(c => c.querySelector(".post-text")?.dataset.article ?? ""),
           cardStamps: lcs.length > 0 && lcs.every(c => {
-            const t = c.querySelector("time.lc-stamp[datetime]");
+            const t = c.querySelector(".post-head > time.post-at[datetime]");
             return !!t && Number.isFinite(Date.parse(t.getAttribute("datetime"))) && /^(Published|Updated) \S/.test(t.textContent.trim());
           }),
-          stampTexts: lcs.map(c => c.querySelector(".lc-stamp")?.textContent.trim() ?? ""),
-          cardPills: document.querySelectorAll("#feed .latest-card .pill").length,
-          // The story opens only from the headline button; the heart carries the same story id as data-like, never data-article
+          stampTexts: lcs.map(c => c.querySelector(".post-at")?.textContent.trim() ?? ""),
+          cardPills: document.querySelectorAll("#feed .post .pill").length,
+          // #199: the text, the comment button and Read more open the story, each with its own data-part; the heart carries
+          // the same story id as data-like, never data-article; nothing else in the card opens a story. The card is labelled
+          // by its text and has no overlay
           cardWiring: lcs.length > 0 && lcs.every(c => {
-            const arts = c.querySelectorAll("[data-article]"), open = c.querySelector(":scope > button.lc-open");
-            const likes = c.querySelectorAll(".lc-counts .like[data-like]"), id = open?.dataset.article;
-            return arts.length === 1 && arts[0] === open && !!id && likes.length === 1 && likes[0].dataset.like === id
-              && !likes[0].hasAttribute("data-article") && c.querySelectorAll(".lc-counts .cmts").length === 1;
+            const text = c.querySelector(":scope > button.post-text"), id = text?.dataset.article;
+            const cm = c.querySelector(":scope > .post-acts > button.post-cmts"), more = c.querySelector(":scope > .post-acts > button.post-more");
+            const arts = [...c.querySelectorAll("[data-article]")], likes = c.querySelectorAll(".post-acts .like[data-like]");
+            return !!id && arts.length === 3 && arts.every(a => a.dataset.article === id) && text.dataset.part === "text" && cm?.dataset.part === "comments" && more?.dataset.part === "more"
+              && more.textContent.trim() === "Read more" && c.getAttribute("aria-labelledby") === text.id && !!text.id
+              && likes.length === 1 && likes[0].dataset.like === id && !likes[0].hasAttribute("data-article")
+              && getComputedStyle(text, "::after").content === "none";
           }),
-          stampFonts: lcs.map(c => { const t = c.querySelector(".lc-stamp"); return t ? getComputedStyle(t).fontFamily : ""; }),
+          // #199: Read more and the comment button are described by their post's text, so eight of them don't sound alike
+          described: lcs.map(c => {
+            const text = c.querySelector(".post-text"), desc = b => {
+              const ids = (b?.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+              return ids.map(i => document.getElementById(i)?.textContent.trim() ?? "").join(" ");
+            };
+            return { text: text?.textContent.trim() ?? "", more: desc(c.querySelector(".post-more")), cmts: desc(c.querySelector(".post-cmts")), moreName: c.querySelector(".post-more")?.textContent.trim() ?? "" };
+          }),
+          stampFonts: lcs.map(c => { const t = c.querySelector(".post-at"); return t ? getComputedStyle(t).fontFamily : ""; }),
           bodyFont: getComputedStyle(document.body).fontFamily,
-          firstTitle: document.querySelector("#feed .tt")?.textContent.trim() ?? "",
+          firstTitle: document.querySelector("#feed .post-text")?.textContent.trim() ?? "",
+          // #199: the text is body type at normal weight, about the size of body copy, never display
+          textType: lcs.map(c => { const cs = getComputedStyle(c.querySelector(".post-text")); return { font: cs.fontFamily, weight: Number(cs.fontWeight), size: parseFloat(cs.fontSize) }; }),
+          // #199: every post has its author's name and the AI label; e2e-long's author has a profile, the others show TalkHalifax
+          authors: lcs.map(c => ({ id: c.querySelector(".post-text")?.dataset.article ?? "", name: c.querySelector(".post-name")?.textContent.trim() ?? "",
+            ai: c.querySelector(".post-head .post-ai")?.textContent.trim() ?? "", user: c.querySelector("button.post-name")?.dataset.user ?? "",
+            avUser: c.querySelector(".post-av")?.dataset.user ?? "", links: c.querySelectorAll("[data-user]").length })),
+          // #199: the comment button names its count and what it does
+          cmLabels: lcs.map(c => c.querySelector(".post-cmts")?.getAttribute("aria-label") ?? ""),
+          // #199: every control in a post taps at 44px tall at least
+          taps: lcs.flatMap(c => [...c.querySelectorAll("button")].map(b => ({ cls: b.className, h: Math.round(b.getBoundingClientRect().height) }))).filter(t => t.h < 44),
           railHeads: JSON.stringify([...rail.querySelectorAll("h3")].map(h => h.textContent.trim())),
           wx: !!wx, wxText: wx?.textContent ?? "", wxAbout: wx?.getAttribute("aria-label") ?? "",
           railText: rail.textContent,
@@ -986,14 +1014,24 @@ try {
       ok(home.live === '"LIVE"', `${label}: the Developing head says LIVE`, home.live);
       ok(home.pinCards >= 1 && home.pinFt, `${label}: every pin has a timestamp and a message count`, `${home.pinCards} pins`);
       ok(home.pinCards >= 1 && home.pinViewers, `${label}: every pin has a viewer count`, `${home.pinCards} pins`);
-      ok(home.feedKids >= 1 && home.feedCardsOnly && home.feedRows === 0 && home.feedCards === 0, `${label}: Latest is Latest cards only, no feed rows or cards`, `${home.feedKids} children, ${home.feedRows} rows, ${home.feedCards} cards`);
+      ok(home.feedKids >= 1 && home.feedCardsOnly && home.feedRows === 0 && home.feedCards === 0, `${label}: Latest is post cards only, no feed rows or cards`, `${home.feedKids} children, ${home.feedRows} rows, ${home.feedCards} cards`);
       // #191: settled articles only; its order by change, its limit of 8 and an Updated stamp are checked on stubbed stories below
       ok(JSON.stringify(home.cardIds) === JSON.stringify(LATEST_IDS), `${label}: Latest is the settled articles only, newest change first: no notices, drafts or developing stories`, home.cardIds.join(", "));
-      ok(home.cardStamps, `${label}: each Latest card reads Published or Updated, with a timestamp`, home.stampTexts.join(" | "));
-      ok(home.cardWiring, `${label}: each Latest card opens only from its headline, with a heart for its story and a comment count`, `${home.cardIds.length} cards`);
-      ok(home.cardIds.length >= 1 && home.cardPills === 0, `${label}: no Latest card has a pill`, `${home.cardPills} pills`);
-      ok(home.stampFonts.length > 0 && home.stampFonts.every(f => f === home.bodyFont && !/JetBrains Mono|monospace/i.test(f)), `${label}: the Latest stamp is in the body font, not mono`, [...new Set(home.stampFonts)].join(" | ") || "no stamps");
-      ok(home.firstTitle === "A story that has settled", `${label}: the first Latest card is the settled story`, home.firstTitle);
+      ok(home.cardStamps, `${label}: each post's head reads Published or Updated, with a timestamp`, home.stampTexts.join(" | "));
+      ok(home.cardWiring, `${label}: each post opens its story from its text, its comment button and Read more, with a heart for its story, and is labelled by its text`, `${home.cardIds.length} cards`);
+      ok(home.cardIds.length >= 1 && home.cardPills === 0, `${label}: no post card has a pill`, `${home.cardPills} pills`);
+      ok(home.stampFonts.length > 0 && home.stampFonts.every(f => f === home.bodyFont && !/JetBrains Mono|monospace/i.test(f)), `${label}: a post's time is in the body font, not mono`, [...new Set(home.stampFonts)].join(" | ") || "no stamps");
+      ok(home.firstTitle === "A story that has settled", `${label}: the first post is the settled story`, home.firstTitle);
+      ok(home.textType.length === LATEST_IDS.length && home.textType.every(t => t.font === home.bodyFont && t.weight === 400 && t.size >= 15 && t.size <= 16), `${label}: a post's text is body type, normal weight, 15 to 16px`, JSON.stringify(home.textType));
+      {
+        const want = { "e2e-article": ["TalkHalifax", ""], "e2e-api-archived": ["TalkHalifax", ""], "e2e-long": ["Tessa Writer", "u_e2e_writer"] };
+        const good = home.authors.length === LATEST_IDS.length && home.authors.every(a => want[a.id] && a.name === want[a.id][0] && a.ai === "AI"
+          && a.user === want[a.id][1] && a.avUser === want[a.id][1] && a.links === (want[a.id][1] ? 2 : 0));
+        ok(good, `${label}: each post has its author's name and the AI label, with a profile link only for an author who has one`, JSON.stringify(home.authors));
+      }
+      ok(home.cmLabels.length === LATEST_IDS.length && home.cmLabels.every(l => /^\d+ comments?\. Open the comments$/.test(l)), `${label}: each comment button says its count and that it opens the comments`, home.cmLabels.join(" | "));
+      ok(home.described.length === LATEST_IDS.length && home.described.every(d => d.text && d.more === d.text && d.cmts === d.text && d.moreName === "Read more"), `${label}: each post's Read more and comment button are described by its text, and Read more still reads Read more`, JSON.stringify(home.described));
+      ok(home.cardIds.length === LATEST_IDS.length && home.taps.length === 0, `${label}: every control in a post card taps at 44px`, JSON.stringify(home.taps));
       // #191: Right now shows at every width, so its contents are checked at both
       ok(home.railHeads === JSON.stringify(["Weather", "Weather watches and statements", "Notices"]), `${label}: the Right now heads are Weather, watches and statements, then Notices`, home.railHeads);
       ok(home.wx && home.wxText.includes("15°C") && home.wxText.includes("Sunny") && home.wxAbout.includes("feels like 15°C"), `${label}: Right now's weather row links to Environment Canada`, `${home.wxText.trim()} | ${home.wxAbout}`);
@@ -1040,7 +1078,7 @@ try {
       ok(noRepeat.bar.includes("hw-e2e-boil") && noRepeat.ids.length > 0 && noRepeat.ids.every(id => !noRepeat.bar.includes(id)), `${label}: no notice in Right now is also in the alert bar`, `Right now ${noRepeat.ids.join(", ")}; bar ${noRepeat.bar.join(", ")}`);
       // Notices are out of Latest, urgent ones included: the boil-water advisory is in the bar, not in Latest
       // (Latest is checked as filled, so the advisory's absence isn't an empty feed's)
-      const both = await p.evaluate(() => ({ bar: !!document.querySelector('#abars [data-article="hw-e2e-boil"]'), feed: !!document.querySelector('#feed [data-article="hw-e2e-boil"]'), cards: document.querySelectorAll("#feed .latest-card").length }));
+      const both = await p.evaluate(() => ({ bar: !!document.querySelector('#abars [data-article="hw-e2e-boil"]'), feed: !!document.querySelector('#feed [data-article="hw-e2e-boil"]'), cards: document.querySelectorAll("#feed .post").length }));
       ok(both.bar && !both.feed && both.cards === LATEST_IDS.length, `${label}: an urgent notice is in the alert bar but not in Latest`, JSON.stringify(both));
 
       // A Latest card opens its story, the way readers get there
@@ -1054,8 +1092,55 @@ try {
           await f.waitForFunction(() => location.hash === "#article-e2e-article" && document.querySelector("#article h1")?.innerText === "A story that has settled", { timeout: 10000 }).catch(() => {});
         }
         const hash = await f.evaluate(() => location.hash);
-        ok(hash === "#article-e2e-article" && await heading(f, "A story that has settled") === "A story that has settled" && await view(f) === "article", `${label}: clicking a Latest card opens its story`, `${hash} ${await view(f)}`);
+        ok(hash === "#article-e2e-article" && await heading(f, "A story that has settled") === "A story that has settled" && await view(f) === "article", `${label}: clicking a post's text opens its story`, `${hash} ${await view(f)}`);
         await f.close();
+      }
+
+      // #199: a post's text and Read more open the story at its top; its comment button opens it with Comments in view and
+      // focused (the heading, never the text box); its author's avatar and name open the profile. Each from a fresh Home,
+      // scrolled to the post first, so landing at the top is a real move
+      {
+        const API = "e2e-api-archived", API_HEAD = "An API story that has settled";
+        // Clicks sel on Home, then waits for the story, and for its comments to have loaded or failed
+        const openFrom = async sel => {
+          const f = await open("home");
+          await f.waitForFunction(n => document.querySelectorAll("#feed .post").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
+          const why = (await tryClick(f, sel)) || await f.waitForFunction(h => location.hash === "#article-" + h && !!document.getElementById("cmList") && !document.querySelector("#cmList")?.textContent.includes("Loading comments"), { timeout: 10000 }, API).then(() => "", () => "the story and its comments didn't load");
+          return { f, why };
+        };
+        const where = f => f.evaluate(() => {
+          const h = document.getElementById("cmH"), r = h?.getBoundingClientRect(), hdr = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+          return { y: scrollY, focus: document.activeElement?.id || document.activeElement?.tagName || "", inView: !!r && r.top >= hdr - 1 && r.bottom <= innerHeight };
+        });
+        for (const [part, sel] of [["text", `#feed .post-text[data-article="${API}"]`], ["Read more", `#feed .post-more[data-article="${API}"]`]]) {
+          const { f, why } = await openFrom(sel);
+          // A short settle, not a wait for data: the comments have loaded, so anything that would move the page has run
+          if (!why) await wait(300);
+          const at = why ? null : await where(f);
+          ok(!why && at.y === 0 && at.focus !== "cmH" && await heading(f, API_HEAD) === API_HEAD, `${label}: a post's ${part} opens its story at the top`, why || JSON.stringify(at));
+          await f.close();
+        }
+        {
+          const { f, why } = await openFrom(`#feed .post-cmts[data-article="${API}"]`);
+          if (!why) await f.waitForFunction(() => document.activeElement?.id === "cmH", { timeout: 5000 }).catch(() => {});
+          const at = why ? null : await where(f);
+          ok(!why && at.focus === "cmH" && at.inView, `${label}: a post's comment button opens its story with Comments in view and focused, not the text box`, why || JSON.stringify(at));
+          // Then the story opened any other way starts at the top again
+          await f.evaluate(() => { location.hash = "#home"; });
+          await f.waitForFunction(() => document.getElementById("home")?.hidden === false, { timeout: 5000 }).catch(() => {});
+          const back = (await tryClick(f, `#feed .post-more[data-article="${API}"]`))
+            || await f.waitForFunction(h => location.hash === "#article-" + h && !!document.getElementById("cmList") && !document.querySelector("#cmList")?.textContent.includes("Loading comments"), { timeout: 10000 }, API).then(() => "", () => "it didn't open again");
+          if (!back) await wait(300);
+          const again = back ? null : await where(f);
+          ok(!back && again.y === 0 && again.focus !== "cmH", `${label}: after the comment button, Read more opens the story at the top again`, back || JSON.stringify(again));
+          await f.close();
+        }
+        for (const [part, sel] of [["name", '#feed button.post-name[data-user="u_e2e_writer"]'], ["avatar", '#feed .post-av[data-user="u_e2e_writer"]']]) {
+          const f = await open("home");
+          const why = (await tryClick(f, sel)) || await f.waitForFunction(() => location.hash === "#user-u_e2e_writer" && document.getElementById("user")?.hidden === false, { timeout: 10000 }).then(() => "", () => "the profile didn't open");
+          ok(!why, `${label}: a post's author ${part} opens the author's profile`, why || await f.evaluate(() => location.hash));
+          await f.close();
+        }
       }
 
       // #191: a notice row in Right now opens the notice, the same way (Latest has no notices any more)
@@ -1073,8 +1158,8 @@ try {
       // (each must be found there, so it can't pass on an empty page)
       {
         const f = await open("home");
-        await f.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
-        const feed = await f.evaluate(ids => ({ cards: document.querySelectorAll("#feed .latest-card").length, found: ids.filter(id => !!document.querySelector(`#feed [data-article="${id}"]`)) }), NOTICE_IDS);
+        await f.waitForFunction(n => document.querySelectorAll("#feed .post").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
+        const feed = await f.evaluate(ids => ({ cards: document.querySelectorAll("#feed .post").length, found: ids.filter(id => !!document.querySelector(`#feed [data-article="${id}"]`)) }), NOTICE_IDS);
         await f.close();
         const n = await open("notices");
         await n.waitForFunction(ids => ids.every(id => !!document.querySelector(`#notices [data-article="${id}"]`)), { timeout: 10000 }, NOTICE_IDS).catch(() => {});
@@ -1125,7 +1210,7 @@ try {
       const off = await p.evaluate(() => ({
         viewers: [...document.querySelectorAll("#pins .viewers")].map(v => v.textContent.trim()),
         rail: document.getElementById("homeRail").hidden === false,
-        cards: document.querySelectorAll("#feed .latest-card").length,
+        cards: document.querySelectorAll("#feed .post").length,
       }));
       ok(off.viewers.length >= 1 && off.viewers.every(t => t.includes("last seen")), `${label}: offline, every viewer count reads last seen`, off.viewers.join(" | "));
       ok(off.rail && off.cards === LATEST_IDS.length, `${label}: offline, Home keeps Right now and its Latest cards`, `Right now ${off.rail ? "shown" : "hidden"}, ${off.cards} cards`);
@@ -1137,20 +1222,21 @@ try {
       await p.close();
     }
 
-    // #130: every Latest card is the same height, whether its headline takes one line (e2e-article) or two (e2e-long)
+    // #130, #199: every post card is the same height, whether its text takes one line (e2e-article) or more (e2e-long,
+    // clamped), at 1280 and 375
     {
       const p = await open("home");
-      await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
+      await p.waitForFunction(n => document.querySelectorAll("#feed .post").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
       await p.evaluate(() => document.fonts.ready.then(() => true));
       const h = await latestHeights(p);
-      ok(sameHeights(h), `${label}: every Latest card is the same height, 1-line and 2-line headlines alike`, heightsText(h));
+      ok(sameHeights(h), `${label}: every post card is the same height, short and long texts alike`, heightsText(h));
       await p.close();
     }
 
     // #130: signed out, a Latest heart shows the sign-in note and calls no API, and never opens the story
     {
       const p = await open("home");
-      await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
+      await p.waitForFunction(n => document.querySelectorAll("#feed .post").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
       // Until /api/me has answered, the app doesn't know it's signed out and a tap sends the like (the 401 shows the note).
       // loadMe sets S.me and then calls renderMeButton, which turns #meBtn from index.html's "Your profile" to "Sign in"
       // when no one is signed in: so "Sign in" means S.me is settled as signed out, and the tap must send nothing.
@@ -1399,7 +1485,7 @@ try {
     // Synchronous after the imports, so the 20 s refresh can't land in between.
     {
       const p = await open("home");
-      await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
+      await p.waitForFunction(n => document.querySelectorAll("#feed .post").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
       const st = await p.evaluate(async () => {
         try {
           const [{ S }, { renderHome }] = await Promise.all([import(`${location.origin}/app.js`), import(`${location.origin}/views/home.js`)]);
@@ -1416,11 +1502,11 @@ try {
             const probe = { ...real.find(x => x.id === "e2e-notice"), headline: "<b>x</b>" };
             S.stories = [{ ...probe, id: "e2e-probe-notice" }, { ...probe, id: "e2e-probe-article", kind: "article", stage: "archived" }]; renderHome();
             const text = sel => document.querySelector(sel)?.textContent ?? "missing";
-            out.escaped = { feed: text('#feed .lc-open[data-article="e2e-probe-article"] .tt'), rail: text('#railBody [data-article="e2e-probe-notice"] .tt'), bold: document.querySelectorAll("#home .tt b").length };
+            out.escaped = { feed: text('#feed .post-text[data-article="e2e-probe-article"]'), rail: text('#railBody [data-article="e2e-probe-notice"] .tt'), bold: document.querySelectorAll("#home :is(.tt, .post-text) b").length };
           } finally {
             S.stories = real; renderHome();
           }
-          out.back = document.querySelectorAll("#feed .latest-card").length;
+          out.back = document.querySelectorAll("#feed .post").length;
           return out;
         } catch (e) { return { why: String(e?.message ?? e) }; }
       });
@@ -1593,14 +1679,14 @@ try {
       await p.close();
     }
 
-    // #130: every Latest card is the same height at 760px and 1024px too, as at 375px and 1280px in the loop above.
+    // #130, #199: every post card is the same height at 760px and 1024px too, as at 375px and 1280px in the loop above.
     // #141: and at exactly 760, Home has no tabs and one column
     for (const w of [760, 1024]) {
       const p = await openAt(w, "home");
-      await p.waitForFunction(n => document.querySelectorAll("#feed .latest-card").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
+      await p.waitForFunction(n => document.querySelectorAll("#feed .post").length === n, { timeout: 10000 }, LATEST_IDS.length).catch(() => {});
       await p.evaluate(() => document.fonts.ready.then(() => true));
       const h = await latestHeights(p);
-      ok(sameHeights(h), `${w}: every Latest card is the same height, 1-line and 2-line headlines alike`, heightsText(h));
+      ok(sameHeights(h), `${w}: every post card is the same height, short and long texts alike`, heightsText(h));
       if (w === 760) await checkNoTabs(p, "760", w);
       await p.close();
     }
@@ -1716,7 +1802,7 @@ try {
         ok(rail.ids === "n3 n4 n5" && rail.bar.includes("Notice fire"), `${w}: Right now has the three newest current notices, none old, replaced, lifted or in the alert bar`, rail.ids);
         if (w === 375) ok(rail.one && rail.height >= 44 && rail.height < 70, `${w}: the weather is one compact row`, JSON.stringify(rail));
         // Criterion 3: Latest is eight settled articles, the last to change first
-        const feed = await p.evaluate(() => ({ ids: [...document.querySelectorAll("#feed .lc-open")].map(b => b.dataset.article).join(" "), first: document.querySelector("#feed .lc-stamp").textContent }));
+        const feed = await p.evaluate(() => ({ ids: [...document.querySelectorAll("#feed .post-text")].map(b => b.dataset.article).join(" "), first: document.querySelector("#feed .post-at").textContent }));
         ok(feed.ids === "s9 s0 s1 s2 s3 s4 s5 s6" && feed.first.startsWith("Updated "), `${w}: Latest is at most eight settled articles, the most recently changed first`, `${feed.ids}; ${feed.first}`);
         // Criterion 4: today's events, as they are at 11 a.m.
         const t = await readToday(p);
@@ -1892,7 +1978,7 @@ try {
         out.same = bar.firstElementChild === first;
         out.toggle = ["Less", "+1 more"].map(text => { const b = document.getElementById("abarMore"); b.focus(); b.click(); const n = document.activeElement; return n.id === "abarMore" && n.textContent === text; });
         const key = e => [e.className, e.dataset.article ?? e.dataset.like ?? e.dataset.keep ?? e.dataset.go].join("|");
-        out.lost = ["#abars a", "#railBody .wx-row", "#railBody a:not(.wx-row)", "#railBody [data-article]", "#railBody a.more", "#pins [data-article]", "#today a", "#feed .lc-open", "#feed .like"].filter(sel => {
+        out.lost = ["#abars a", "#railBody .wx-row", "#railBody a:not(.wx-row)", "#railBody [data-article]", "#railBody a.more", "#pins [data-article]", "#today a", "#feed .post-text", "#feed .post-cmts", "#feed .post-more", "#feed .like"].filter(sel => {
           const was = document.querySelector(sel), k = key(was);
           was.focus();
           S.stories = S.stories.map(s => ({ ...s, headline: `${s.headline}!` })); S.events = S.events.map(e => ({ ...e, title: `${e.title}!` }));
@@ -1923,7 +2009,7 @@ try {
       ok(!madeOld.includes('id="endSec"') && madeOld.includes('id="feed"'), "Home: the stand-in old page really is without the new blocks");
       for (const w of [375, 1280]) for (const [what, files] of mixes) {
         const p = await openStub(w, FULL, { files });
-        const why = await until(p, () => document.querySelectorAll("#pins .card").length === 2 && document.querySelectorAll("#feed .latest-card").length > 0);
+        const why = await until(p, () => document.querySelectorAll("#pins .card").length === 2 && document.querySelectorAll("#feed .post").length > 0);
         const wide = await p.evaluate(() => document.documentElement.scrollWidth > innerWidth);
         ok(!why && !p.e2eErrors.length && !wide, `${w}: ${what} shows Home, with no errors`, why || p.e2eErrors.join("; ") || (wide ? "it scrolls sideways" : ""));
         await p.close();
