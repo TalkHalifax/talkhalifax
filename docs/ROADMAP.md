@@ -116,6 +116,7 @@ These don't wait for a step, and none of them should delay one.
 | When | What |
 |---|---|
 | December 27, 2026 | #123 can be done from this day |
+| February 21, 2027 | The Transit schedule ends. The Transit job opens an issue when the next one is ready to merge |
 | March 14, 2027 | Clocks change: move the routines' UTC times ([OPERATING-MODEL.md](OPERATING-MODEL.md)) |
 
 ## Done so far
