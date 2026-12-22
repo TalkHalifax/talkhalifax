@@ -1,6 +1,6 @@
 # TalkHalifax: the platform as it is
 
-_A record of everything running (Phase 6 under way). Last updated December 11, 2026. Update it when something changes._
+_A record of everything running. Last updated December 21, 2026. Update it when something changes._
 
 Live at https://talkhalifax.ca (`talkhalifax.com` and `.org` redirect there). The old
 `talkhalifax.alexwmmolloy.workers.dev` address redirects browsers and still serves the agents, Telegram and the Events job. Repo: github.com/TalkHalifax/talkhalifax (moved from a personal account to the TalkHalifax organization on Nov. 7, 2026).
@@ -48,7 +48,7 @@ Live at https://talkhalifax.ca (`talkhalifax.com` and `.org` redirect there). Th
 | Admin site | [TalkHalifax/talkhalifax-admin](https://github.com/TalkHalifax/talkhalifax-admin) | A separate Worker (`talkhalifax-admin`) at `admin.talkhalifax.ca`, in its own repo since Nov. 15, deployed from that repo's `main`. No D1 binding: it reads everything through `AdminApi` over the `PLATFORM` service binding. Read-only for now: Home (what needs the editor, four charts over time), Users, Content (every screen, plus sources) and Administration (job health). Behind the editor's username and password (a signed 12-hour cookie; 5 tries a minute per IP address), or Cloudflare Access if its settings are present, in which case it checks Access's signed token itself. It refuses everything until one of them is set up. It has no `workers.dev` address and never returns email addresses, password hashes, personas or Google ids |
 | Admin API | `src/routes/admin-api.ts` | `AdminApi`, a named entrypoint on the main Worker (`export { AdminApi }` in `src/index.ts`) that the admin Worker calls over the `PLATFORM` service binding (since #41). Read-only, six methods: `summary`, `overview`, `users`, `content`, `dataSources`, `jobs`. It has no `fetch` and no public route, checks every argument against allowlists (`MAX_OFFSET` 100,000), and returns only "Bad request" or "Something went wrong" on errors; admin turns "Bad request" into a 400 by its exact text. Those checks, messages and return types are a contract with the admin repo, whose CI type-checks against this file and runs its browser check against this repo's `main`: changes only add, here first, then the admin repo, and an old shape goes only once admin stops using it. `test/unit/admin-api.test.ts` checks it against fixed values and every argument admin sends; the browser check confirms no public path reaches it (404). Never roll the main Worker back past `f05802c` |
 | Guidelines | `newsroom/guidelines.md` | How stories are written; bundled into the Worker and served by `get_guidelines` |
-| Schema | `migrations/0001`–`0014` | D1 tables (below) |
+| Schema | `migrations/0001`–`0015` | D1 tables (below) |
 | Seed stories | `scripts/articles/*.json`, `scripts/build-seed.mjs` | `npm run db:seed:local` builds `scripts/seed.sql` (ignored by git) from the article files and loads it into the local database. Safe to re-run: stories are upserted by id |
 | Tests | `test/unit/`, `test/e2e/routes.mjs`, `test/hooks/` | `npm test`: the rules on the Workers runtime (screening, timing, approvals, bans, rate limits, events). `npm run test:e2e`: every page and story kind in a browser, and every `/api` route by direct request (happy path, signed out, not a moderator, wrong origin, unknown id, wrong method; checks labelled "today:" pin current behaviour that a later change may alter on purpose), with throwaway data and fake local users and sessions. `npm run test:hooks`: the agent guard against sample policies in `test/hooks/fixtures/`, and both promote scripts |
 | Agent guard | `.claude/hooks/agent-guard.mjs`, `.claude/settings.json`, `.claude/agents/policy/` | Holds each agent that has a policy file to that policy (below) |
@@ -196,9 +196,9 @@ Cloud routines: environment variable `TALKHALIFAX_TOKEN` (the newsroom token) an
 
 ## The repo, `main` and the agent guard
 
-**`main` is protected** by a GitHub ruleset (set Nov. 7, 2026, in the repo's settings rather than in files): every change needs a pull request, the `check` job must pass, nobody can bypass it, and force pushes and deleting `main` are refused. The Transit job's direct push to `main` is refused too until it changes (TECH-DEBT **D8**).
+**`main` is protected** by a GitHub ruleset (set Nov. 7, 2026, in the repo's settings rather than in files): every change needs a pull request, the `check` job must pass, nobody can bypass it, and force pushes and deleting `main` are refused.
 
-**`.github/CODEOWNERS`** names the editor as owner of every file. The ruleset doesn't require code-owner review yet, because agents act under the editor's GitHub account (TECH-DEBT **C11**).
+**`.github/CODEOWNERS`** names the editor as owner of every file. The ruleset doesn't require code-owner review yet, because agents act under the editor's GitHub account (#209).
 
 **The agent guard** (`.claude/hooks/agent-guard.mjs`) is a `PreToolUse` hook, registered in `.claude/settings.json`, that runs before every tool call in Claude Code. It runs outside the model, so an agent can't talk past it. It only acts on a subagent with a policy file, `.claude/agents/policy/<name>.json`; the editor's own session and the build agents (no policy file) are unaffected. Policies are always read from the main checkout (`CLAUDE_PROJECT_DIR`). Paths are judged against the session's linked worktree when it runs in one at `.claude/worktrees/<name>/` (as Claude Code desktop does), so the main checkout and other worktrees count as outside the repo. For an agent that has a policy, it checks:
 
@@ -253,13 +253,15 @@ MCP server, so each one clones this repo and calls the newsroom through `node sc
 names them). Each one's prompt is in `newsroom/routines/`. Routines are managed at claude.ai/code/routines.
 
 See [OPERATING-MODEL.md](OPERATING-MODEL.md) for what each one does. Debt and gaps are tracked in
-[TECH-DEBT.md](TECH-DEBT.md), and the plan in [ROADMAP.md](ROADMAP.md).
+[GitHub issues](TECH-DEBT.md), and the plan in [ROADMAP.md](ROADMAP.md).
 
 ## Known issues and gaps
 
-- **r/halifax returns HTTP 429** to the Worker (Reddit rate-limits Cloudflare's addresses), so the Reddit signal is
-  usually missing. The journalist reports it and carries on.
-- **The library's events feed refuses requests from Cloudflare** (HTTP 403), so GitHub Actions fetches it (TECH-DEBT
-  **E1**). If that workflow stops, the Events tab and Home keep their last list and the cron warns after 26 hours.
+- **Notices never retire on their own.** Only articles move out of developing, so a notice stays current until someone ends
+  or replaces it, and old ones use up the journalist's check-ins (#203).
+- **The r/halifax feed refuses the Worker** (HTTP 429 for weeks, 404 on Dec. 21, 2026), so the Reddit signal is missing.
+  The journalist reports it and carries on (#211).
+- **The library's events feed refuses requests from Cloudflare** (HTTP 403), so GitHub Actions fetches it.
+  If that workflow stops, the Events tab and Home keep their last list and the cron warns after 26 hours.
 - **A new Transit schedule needs a merge.** The job builds it on a branch and opens an issue, but someone has to open the pull request and merge it on or after the start date. Until then buses show without names or lines once the old schedule ends.
 - Cron expressions are in UTC, so routines run an hour later in Halifax local time from November to March.

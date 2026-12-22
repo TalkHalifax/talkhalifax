@@ -186,8 +186,8 @@ _Status: forming._ These guardrails are proposed and await the editor's decision
 - **Stardust** on the same modules.
 - **Local business:** pages first, then offers, then ordering.
 
-The order and what each step must prove before the next belong in [ROADMAP.md](ROADMAP.md), which will be redrawn
-from this document.
+The order and what each step must prove before the next are in [ROADMAP.md](ROADMAP.md), redrawn from this
+document on December 21, 2026.
 
 ## What success looks like
 
