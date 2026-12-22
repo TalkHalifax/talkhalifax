@@ -1,6 +1,6 @@
 # Recovery: the D1 database
 
-Written by Infrastructure & Continuity in #116 (Nov. 27, 2026), from Cloudflare's documentation. **No command here has
+Written in #116 (Nov. 27, 2026), from Cloudflare's documentation. **No command here has
 been run against TalkHalifax yet**: the first test restore (section 3, issue #74) confirms them, and this page is fixed
 wherever the real output differs. Time Travel: https://developers.cloudflare.com/d1/reference/time-travel/. Commands:
 https://developers.cloudflare.com/workers/wrangler/commands/d1/.

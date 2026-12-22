@@ -13,7 +13,7 @@ Live at https://talkhalifax.ca.
 - [docs/DESIGN-SYSTEM.md](docs/DESIGN-SYSTEM.md): tokens, components, layout
 - [docs/DEVICE-FEED.md](docs/DEVICE-FEED.md): the small public feed for home screens
 - [docs/ROADMAP.md](docs/ROADMAP.md): what is next
-- [docs/TECH-DEBT.md](docs/TECH-DEBT.md): what we owe
+- [docs/TECH-DEBT.md](docs/TECH-DEBT.md): what we owe, and how the issues are labelled
 - [docs/RECOVERY.md](docs/RECOVERY.md): backing up and restoring the database
 - [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md): the long version of setup and how we work
 - [newsroom/guidelines.md](newsroom/guidelines.md): how stories are written (agents read it every run)
@@ -185,7 +185,7 @@ this repo's Worker, over the `PLATFORM` service binding. Sign-in and secrets: [P
 **What this repo owes the admin site:**
 - **`AdminApi` changes only add.** Change `main` here first, then the admin repo. Remove an old shape only once admin
   no longer uses it. The admin repo's CI type-checks against `src/routes/admin-api.ts` and runs its browser check
-  against this repo's `main`. Tell the Admin team, through the orchestrator, before you change `AdminApi`,
+  against this repo's `main`. Tell the orchestrator, who checks the admin repo, before you change `AdminApi`,
   `test/wrangler.test.jsonc`, `/api/stories`, the seed's columns or the `wrangler` version.
 - **Admin's CI installs this repo's runtime packages.** It runs this Worker from `main`
   (`npm ci --ignore-scripts --omit=dev`, since #142). A new runtime package needs nothing more. A new kind of file import

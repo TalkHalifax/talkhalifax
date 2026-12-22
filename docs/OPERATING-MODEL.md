@@ -1,6 +1,6 @@
 # TalkHalifax operating model
 
-_How the newsroom runs around the clock: who does what, when, and how the editor stays in control from Telegram. Last updated December 11, 2026._
+_How the newsroom runs around the clock: who does what, when, and how the editor stays in control from Telegram. Last updated December 21, 2026._
 
 ## The team
 
@@ -131,7 +131,7 @@ does nothing. Keep it on.
 - **The site or a tool is down:** site reliability says so. Check the GitHub Actions deploy and Cloudflare logs
   (`npx wrangler tail`).
 - **A source stops working** (a feed changes shape, a 403 or 429): the journalist reports it in its summary and site
-  reliability flags it. It needs a code change: brief the team that owns the source.
+  reliability flags it. It needs a code change from `platform-builder`.
 - **Harmful chat:** screening stops most of it. Reports arrive on Telegram; remove and ban from the site.
 - **An agent misbehaves:** pause its routine at claude.ai/code/routines, read its run log, fix its prompt file.
 
