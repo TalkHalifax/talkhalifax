@@ -16,7 +16,6 @@
   --ink-muted: #5b6168;
   --ink-faint: #7e848b;
   --on-ink: #ffffff;
-  --on-signal: #ffffff;   /* text on a signal-colour fill (the LIVE badge) */
   --signal-warn: #b3261e;
   --signal-warn-wash: rgba(179, 38, 30, 0.07);
   --signal-caution: #8a5a00;
@@ -39,9 +38,7 @@
   --notice-glass: var(--signal-warn-wash);
   --muted: var(--ink-muted);
   --accent: var(--splash);
-  --adv: var(--signal-caution);
   --warn: var(--signal-warn);
-  --info: var(--ink-muted);
   --ok: var(--signal-ok);
   --field: var(--surface-solid);
   --f-display: "Inter Tight", "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -64,7 +61,6 @@
     --ink-muted: #a3a8ae;
     --ink-faint: #7a7f86;
     --on-ink: #121417;
-    --on-signal: #1c1d1f;
     --signal-warn: #f2a49e;
     --signal-warn-wash: rgba(242, 164, 158, 0.10);
     --signal-caution: #e8be6a;
@@ -584,8 +580,6 @@ header .wx:not([hidden]) + .hnav { margin-left: 0; }
 .live-h { display: flex; align-items: center; gap: 10px; }
 .live-h::after { font-family: var(--f-body); font-size: 12px; font-weight: 700; letter-spacing: .1em; color: var(--signal-warn); }
 .home-sec:has(.card[data-article]:not(.archived)) .live-h::after { content: "LIVE"; }
-.section-gap { margin-top: 44px; }
-.sect-title { font-family: var(--f-display); font-weight: 700; font-size: 28px; line-height: 1.1; letter-spacing: -.025em; margin: 0; }
 .card .upd { color: var(--ink); font-weight: 600; }
 .card.archived .k { color: var(--muted); }
 .updated-banner { margin: 16px 0 0; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 9%, transparent); font-size: 14.5px; }
@@ -625,7 +619,7 @@ header .wx:not([hidden]) + .hnav { margin-left: 0; }
 .creplies .c-compose { padding: 8px 0 12px; }
 .grp.sys { grid-template-columns: minmax(0, 1fr); }
 .grp.sys .bubble { background: transparent; border: 1px dashed var(--ink-faint); color: var(--ink-muted); border-radius: 12px; font-size: 13.5px; }
-@media (max-width: 560px) { .creplies { margin-left: 18px; } .sect-title { font-size: 28px; } }
+@media (max-width: 560px) { .creplies { margin-left: 18px; } }
 .draft { border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; }
 .draft summary { cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
 .draft summary .k { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }

@@ -5,3 +5,4 @@ scripts/seed.sql
 .env*
 .newsroom-token
 prototype/
+.agent-tmp/
