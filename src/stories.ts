@@ -22,10 +22,13 @@ export async function tellRoom(env: Env, id: string, body: unknown) {
   }));
 }
 
+/** Moves an article down to Articles, or marks a notice as no longer updated. */
 export async function archiveStory(env: Env, id: string, reason: string) {
-  const res = await env.DB.prepare("UPDATE stories SET stage = 'archived', archived_at = ? WHERE id = ? AND kind = 'article' AND stage = 'developing'")
-    .bind(nowIso(), id).run();
-  if (!res.meta.changes) return false;
+  const moved = await env.DB.prepare("UPDATE stories SET stage = 'archived', archived_at = ? WHERE id = ? AND kind IN ('article', 'notice') AND stage = 'developing' RETURNING kind")
+    .bind(nowIso(), id).first<{ kind: string }>();
+  if (!moved) return false;
+  // A notice has no chat to close
+  if (moved.kind === "notice") return true;
   // The live chat doesn't carry over: the room closes and clears its history
   await tellRoom(env, id, { t: "close", reason });
   await env.DB.batch([
@@ -36,12 +39,12 @@ export async function archiveStory(env: Env, id: string, reason: string) {
 }
 
 export async function reopenStory(env: Env, id: string) {
-  const res = await env.DB.prepare("UPDATE stories SET stage = 'developing', developing_since = ?, archived_at = NULL WHERE id = ? AND kind = 'article' AND stage = 'archived'")
+  const res = await env.DB.prepare("UPDATE stories SET stage = 'developing', developing_since = ?, archived_at = NULL WHERE id = ? AND kind IN ('article', 'notice') AND stage = 'archived'")
     .bind(nowIso(), id).run();
   return !!res.meta.changes;
 }
 
-/** Runs on the cron: moves quiet developing stories down to Articles. */
+/** Runs on the cron: moves quiet developing stories down to Articles. Notices have rules of their own (src/notice-retire.ts). */
 export async function evaluateStages(env: Env) {
   const rows = await env.DB.prepare(
     `SELECT s.id, COALESCE(s.developing_since, s.published_at) AS since, s.last_newsroom_update AS upd,
@@ -87,7 +90,7 @@ function scheduleTime(name: string, v: unknown) {
     throw new NewsroomError(`${name} must be an ISO 8601 date and time with a Z or an offset, e.g. 2026-12-20T09:00:00-04:00, or null to clear it.`);
   return utcIso(t);
 }
-// What public/views/notices.js calls urgent, and Halifax Water's cases in LIVE_SQL (src/mcp.ts): keep the three in step
+// What public/views/notices.js calls urgent, and Halifax Water's cases in isLive (src/notice-retire.ts): keep the three in step
 const URGENT_HEADLINE = /\bboil(?!er)|water quality|emergency|missing|evacuat|shelter in place/i;
 /** A notice still in effect until someone says otherwise, so a schedule must never make it read as over. */
 export function isUrgent(id: string, headline: string, section: string) {
@@ -118,6 +121,27 @@ const shape = (v: unknown) => String(v ?? "").toLowerCase().replace(TIME_WORDS, 
 function numberOnly(current: Record<string, unknown>, cols: Record<string, unknown>) {
   const changed = Object.keys(cols).filter(c => String(cols[c] ?? "") !== String(current[c] ?? ""));
   return changed.length > 0 && changed.every(c => NUMBER_ONLY_FIELDS.has(c) && shape(cols[c]) === shape(current[c]));
+}
+
+/**
+ * Ends or replaces a weather or outage notice without the editor's tap. Only the job in src/notice-retire.ts calls this:
+ * the journalist's own changes go through saveStory, whose approval rules it doesn't touch. It changes the one field, on
+ * the version the job read, so an update that landed meanwhile wins (false). An update still waiting for the editor is
+ * marked 'expired' with it: approving one later would undo this.
+ */
+export async function endLiveNotice(env: Env, n: { id: string; version: number }, change: { status_label: "Ended" } | { superseded_by: string }, note: string) {
+  if (!LIVE_NOTICE.test(n.id)) throw new Error(`${n.id} isn't a weather or outage notice.`);
+  const [col, value] = "status_label" in change ? ["status_label", change.status_label] : ["superseded_by", change.superseded_by];
+  const version = n.version + 1, now = nowIso();
+  const [res] = await env.DB.batch([
+    env.DB.prepare(`UPDATE stories SET ${col} = ?, version = ?, updated_at = ?, last_newsroom_update = ?, update_note = ?
+      WHERE id = ? AND kind = 'notice' AND stage = 'developing' AND version = ?`).bind(value, version, now, now, note, n.id, n.version),
+    env.DB.prepare(`UPDATE pending_updates SET status = 'expired', decided_at = ? WHERE story_id = ? AND status = 'waiting'
+      AND EXISTS (SELECT 1 FROM stories WHERE id = ? AND version = ? AND ${col} = ? AND update_note = ?)`).bind(Date.now(), n.id, n.id, version, value, note),
+  ]);
+  if (!res.meta.changes) return false;
+  await snapshot(env, n.id, version, note, "notices job");
+  return true;
 }
 
 /** Create a story (developing, or a draft held for review) or update an existing one. Shared by the REST endpoint and the MCP tools. */

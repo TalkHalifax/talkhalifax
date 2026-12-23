@@ -29,14 +29,23 @@ const webUrl = (v: any) => {
 };
 const iso = (t: number) => new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
 
-export async function weatherWarnings(): Promise<Alert[]> {
+export const weatherWarnings = async (): Promise<Alert[]> => (await readWarnings()).items;
+
+/** The same list, with whether it can be trusted to be all of it. `whole` is false when the feed has no list of warnings,
+ *  or one that can't be named: the banner shows what there is, but nothing may be taken as ended from it. */
+export async function readWarnings(): Promise<{ items: Alert[]; whole: boolean }> {
   const r = await fetch(ECCC, { headers: UA });
   if (!r.ok) throw new Error(`${ECCC} ${r.status}`);
   const p = JSON.parse(await r.text()).features[0].properties;
   const out: Alert[] = [];
+  let whole = Array.isArray(p.warnings);
   for (const w of p.warnings || []) {
-    for (const e of (w && Array.isArray(w.events) ? w.events : [w])) {
-      const title = textOf(String(en(e?.description) || en(e?.type) || "Weather alert"));
+    const events = w && Array.isArray(w.events) ? w.events : [w];
+    if (!events.length) whole = false;
+    for (const e of events) {
+      const named = en(e?.description) || en(e?.type);
+      if (typeof named !== "string") whole = false;
+      const title = textOf(String(named || "Weather alert"));
       const type = String(en(e?.type) || "");
       out.push({
         cat: "Weather", kind: /warning/i.test(type + title) ? "Warning" : /watch/i.test(type + title) ? "Watch" : "Statement",
@@ -45,7 +54,7 @@ export async function weatherWarnings(): Promise<Alert[]> {
       });
     }
   }
-  return out;
+  return { items: out, whole };
 }
 
 /** The cron's job. A failed fetch throws, so the last list stays up and the editor hears after two failed runs. */

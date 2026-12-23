@@ -5,7 +5,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Env, SITE } from "../env";
 import { CRON_JOBS } from "./cron-jobs";
-import { labelNow } from "./story-rows";
+import { isRetired, labelNow } from "./story-rows";
 
 const TZ = "America/Halifax", HOUR_MS = 36e5, DAY_MS = 864e5;
 const ONLINE_FRESH_MS = 10 * 60_000, PAGE_SIZE = 100, MAX_ITEMS = 500;
@@ -208,7 +208,7 @@ export async function contentData(env: Env, args: ContentArgs, now: number): Pro
       ORDER BY s.updated_at DESC LIMIT ?`,
   ).bind(fromHour, MAX_ITEMS).all<{ id: string; kind: string; stage: string; headline: string; source_url: string; updated_at: string; version: number; status_label: string; starts_at: string | null; ends_at: string | null; messages: number; impressions: number; clicks: number }>();
   const stories: ContentItem[] = rows.results.map(r => ({
-    id: r.id, title: r.headline, screen: screenOf(r.kind, r.stage), status: statusOf(r.stage), label: labelNow(r.status_label, r.starts_at, r.ends_at, now), source: hostOf(r.source_url),
+    id: r.id, title: r.headline, screen: screenOf(r.kind, r.stage), status: statusOf(r.stage), label: labelNow(r.status_label, r.starts_at, r.ends_at, now, isRetired(r)), source: hostOf(r.source_url),
     updatedAt: r.updated_at, version: r.version, messages: r.messages, impressions: r.impressions, clicks: r.clicks,
     url: r.stage === "draft" ? null : `${SITE}/#article-${encodeURIComponent(r.id)}`,
   }));
