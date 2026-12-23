@@ -128,11 +128,11 @@ export async function sendUpdate(env: Env, n: number): Promise<string> {
   if (!p) return "no such update";
   const c: Record<string, any> = JSON.parse(p.input);
   const lines = [
-    `✏️ <b>Update to a ${p.stage === "archived" ? "story in Articles" : "live " + (p.kind === "notice" ? "notice" : "story")} waiting for your approval</b>`,
+    `✏️ <b>Update to a ${p.stage === "archived" ? (p.kind === "notice" ? "notice we'd stopped updating" : "story in Articles") : "live " + (p.kind === "notice" ? "notice" : "story")} waiting for your approval</b>`,
     "",
     `<b>${html(p.headline)}</b>`,
     c.note ? `What changed: <i>${html(c.note)}</i>` : "",
-    c.reopen === true ? "↩️ Moves it back to Developing Stories, with a live chat" : "",
+    c.reopen === true ? (p.kind === "notice" ? "↩️ Makes it a current notice again" : "↩️ Moves it back to Developing Stories, with a live chat") : "",
     "",
   ];
   for (const k of ["startsAt", "endsAt"]) if (c[k] != null) c[k] = halifaxTime(c[k]);

@@ -1,3 +1,5 @@
+import { saysEnded } from "../notice-words";
+
 export interface StoryRow {
   id: string; kind: string; status: string; section: string; area: string; headline: string; dek: string;
   facts: string; body: string; means: string; actions: string; status_label: string; superseded_by: string | null;
@@ -9,11 +11,18 @@ export interface StoryRow {
   starts_at: string | null; ends_at: string | null;
 }
 
-// Labels that already say how a notice ended (covers RESOLVED in public/views/notices.js and LIVE_SQL in src/mcp.ts)
+// Labels that already say how a notice ended (covers RESOLVED in public/views/notices.js)
 const SAYS_ENDED = /\b(lifted|final update|resolved|reopened|located|cancell?ed|ended|over|restored|completed)\b/i;
 
+export { saysEnded };
+
+/** A notice we've stopped updating (src/notice-retire.ts). It says nothing about whether the thing itself is over. */
+export const RETIRED_LABEL = "No longer updated";
+export const isRetired = (s: { kind: string; stage: string }) => s.kind === "notice" && s.stage === "archived";
+
 /** The label readers see. We know a notice's schedule, not what really happened, so it never says work began or finished. */
-export function labelNow(stored: string, startsAt: string | null | undefined, endsAt: string | null | undefined, now: number) {
+export function labelNow(stored: string, startsAt: string | null | undefined, endsAt: string | null | undefined, now: number, retired = false) {
+  if (retired) return saysEnded(stored) ? stored : RETIRED_LABEL;
   if (SAYS_ENDED.test(stored)) return stored;
   // A missing or unparseable time is NaN, and every comparison with NaN is false
   const start = Date.parse(startsAt ?? ""), end = Date.parse(endsAt ?? "");
@@ -24,7 +33,7 @@ export function labelNow(stored: string, startsAt: string | null | undefined, en
 
 export const storyOut = (r: StoryRow, full = false) => ({
   id: r.id, kind: r.kind, status: r.status, section: r.section, area: r.area,
-  headline: r.headline, dek: r.dek, statusLabel: labelNow(r.status_label, r.starts_at, r.ends_at, Date.now()), supersededBy: r.superseded_by,
+  headline: r.headline, dek: r.dek, statusLabel: labelNow(r.status_label, r.starts_at, r.ends_at, Date.now(), isRetired(r)), supersededBy: r.superseded_by,
   startsAt: r.starts_at ?? null, endsAt: r.ends_at ?? null,
   readMin: r.read_min, reason: r.reason, source: r.source_url, publishedAt: r.published_at,
   version: r.version, updatedAt: r.updated_at,

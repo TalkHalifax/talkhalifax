@@ -1,7 +1,9 @@
 // Halifax Water's own notices, alerts and news: water main repairs, shut-offs, boil-water advisories and traffic advisories.
 // The site has no feed, so read its listing pages. Every page carries a site-wide alert banner above the content, which
 // can be a year old, so nothing is read from above a page's own headline.
-export const HALIFAX_WATER = "https://www.halifaxwater.ca";
+import { fetchText } from "./sources";
+
+export const HALIFAX_WATER ="https://www.halifaxwater.ca";
 // Six older notices to a page; two pages reach back about a week
 export const WATER_PAGES = ["/notices-and-news", "/notices-and-news?page=1", "/alerts"];
 
@@ -48,6 +50,43 @@ export function parseWaterListing(html: string): WaterItem[] {
     else found.set(m[1], { path: m[1], type: m[2] as WaterItem["type"], title: text(m[3]), publishedAt: iso(t), changedAt: iso(t), summary: "" });
   }
   return [...found.values()];
+}
+
+/** The id its story has. Halifax Water's slugs can repeat the city's, so ids start "hw-". */
+export const waterId = (path: string) => `hw-${path.replace(/\/$/, "").split("/").pop() || path}`;
+
+export interface WaterListing {
+  items: WaterItem[];
+  /** No page could be read at all. */
+  failed: boolean;
+  /** Every page was read and reads like Halifax Water's own, so an item that isn't here has dropped off the listing. */
+  complete: boolean;
+  /** Ids linked from the pages whose times couldn't be read, so nothing is known about when they changed. */
+  unreadable: Set<string>;
+}
+
+/** What Halifax Water's listing pages show now, each item once with the newest time any page gives it. */
+export async function readWaterListing(): Promise<WaterListing> {
+  const pages = await Promise.allSettled(WATER_PAGES.map(p => fetchText(HALIFAX_WATER + p)));
+  const seen = new Map<string, WaterItem>(), linked = new Set<string>();
+  let complete = true;
+  pages.forEach((p, i) => {
+    if (p.status === "rejected") { complete = false; return; }
+    const items = parseWaterListing(p.value);
+    // The two notices pages always list something. The alerts page can be empty, but still names Halifax Water
+    if (!items.length && (WATER_PAGES[i] !== "/alerts" || !/halifax ?water/i.test(p.value))) complete = false;
+    for (const m of p.value.matchAll(/href="(?:https:\/\/www\.halifaxwater\.ca)?(\/(?:notice|alert|news)\/[^"?#]+)/g)) linked.add(m[1]);
+    for (const item of items) {
+      const known = seen.get(item.path);
+      // A current notice can be a card on one page and a plain row, with the newer time, on the next
+      if (known) known.changedAt = later(known.changedAt, item.changedAt);
+      else seen.set(item.path, item);
+    }
+  });
+  return {
+    items: [...seen.values()], failed: pages.every(p => p.status === "rejected"), complete,
+    unreadable: new Set([...linked].filter(path => !seen.has(path)).map(waterId)),
+  };
 }
 
 /** The later of two ISO UTC times, either of which may be missing. */

@@ -38,7 +38,7 @@ describe("when a developing story moves to Articles", () => {
     await chat("old", 60_000, 3);
     expect(await evaluateStages(env)).toEqual(["old"]);
   });
-  it("never moves notices", async () => {
+  it("never moves notices, which have a job of their own (notice-retire.test.ts)", async () => {
     await makeStory("notice", { kind: "notice" }, aged(30 * DAY));
     expect(await evaluateStages(env)).toEqual([]);
   });

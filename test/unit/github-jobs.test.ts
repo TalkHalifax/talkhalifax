@@ -76,8 +76,8 @@ describe("the cron's job list", () => {
   const health = async () => JSON.parse((await env.DB.prepare("SELECT body FROM feeds WHERE name = 'cron-health'").first<{ body: string }>())!.body) as Record<string, number>;
   const sweptAt = async () => (await env.DB.prepare("SELECT updated_at FROM feeds WHERE name = 'push-sweep'").first<{ updated_at: string }>())?.updated_at;
 
-  it("has the eight jobs, in the order the cron has always run them, with the alert address clean-up last", () => {
-    expect(CRON_JOBS.map(j => j.key)).toEqual(["weather", "alerts", "events", "stages", "transit schedule", "GitHub jobs", "clean-up", "push sweep"]);
+  it("has the nine jobs, in the order the cron lists them, with the alert address clean-up last", () => {
+    expect(CRON_JOBS.map(j => j.key)).toEqual(["weather", "alerts", "events", "stages", "notices", "transit schedule", "GitHub jobs", "clean-up", "push sweep"]);
   });
   it("lists the alert address clean-up for the admin site", () => {
     const job = CRON_JOBS.find(j => j.key === "push sweep")!;

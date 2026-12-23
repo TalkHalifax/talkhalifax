@@ -16,9 +16,10 @@ function noticeType(n) {
   return "City";
 }
 const RESOLVED = /\b(lifted|final update|resolved|reopened|located|cancell?ed|ended|over)\b/i;
-/** urgent (safety), disruption (getting around, water), info, or resolved */
+/** urgent (safety), disruption (getting around, water), info, or resolved. Resolved is never current, here or on Home. It
+ *  includes a retired notice (stage archived), which we've only stopped updating: its label says so, not that it's over. */
 function noticeSeverity(n, type) {
-  if (n.supersededBy || RESOLVED.test(n.statusLabel || "") || RESOLVED.test(n.headline || "")) return "resolved";
+  if (n.stage === "archived" || n.supersededBy || RESOLVED.test(n.statusLabel || "") || RESOLVED.test(n.headline || "")) return "resolved";
   if (type === "Emergency" || /boil[- ]water|missing|evacuat|shelter in place/i.test(n.headline || "")) return "urgent";
   if (["Roads", "Water", "Transit", "Winter"].includes(type)) return "disruption";
   return "info";
@@ -30,8 +31,10 @@ function allNotices() {
   for (const n of S.stories || []) {
     if (n.kind !== "notice") continue;
     const type = noticeType(n), sev = noticeSeverity(n, type);
+    // A week from when it was published, or from when a moderator made it current again (developingSince)
+    const since = Math.max(tms(n.publishedAt), tms(n.developingSince) || 0);
     out.push({ id: n.id, type, sev, status: n.statusLabel, title: n.headline, dek: n.dek, area: n.area, at: tms(n.publishedAt),
-      old: sev === "resolved" || Date.now() - tms(n.publishedAt) > 7 * 864e5, link: `data-article="${esc(n.id)}"` });
+      old: sev === "resolved" || Date.now() - since > 7 * 864e5, link: `data-article="${esc(n.id)}"` });
   }
   for (const a of (S.alerts && S.alerts.items) || []) {
     if (a.cat !== "Weather") continue;
@@ -50,6 +53,17 @@ function noticeCard(n) {
     <span class="ft"><span>${n.until ? `Until ${shortDate(n.until)}, ${hm(n.until)}` : n.at ? shortDate(n.at) + ", " + hm(n.at) : ""}</span><span>${esc(n.area || "")}</span></span>
   </${tag}>`;
 }
+/** Left alone when nothing changed, so the 20 s refresh doesn't take focus off a card. */
+const fill = (box, html) => { if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; } };
+const EARLIER_STEP = 24;
+/** Shows the next Earlier notices where the button was, with focus on the first new one and the page kept where it is. */
+function showMoreEarlier() {
+  const from = S.nEarlier || EARLIER_STEP, y = window.scrollY;
+  S.nEarlier = from + EARLIER_STEP;
+  renderNotices();
+  $("#nEarlier").children[from]?.focus({ preventScroll: true });
+  window.scrollTo({ top: y, behavior: "instant" }); // the browser may have followed the button down
+}
 function renderNotices() {
   if (!S.stories) { $("#nActive").innerHTML = loadingMsg(); return; }
   const all = allNotices(), f = S.nFilter || "All";
@@ -61,10 +75,12 @@ function renderNotices() {
   }).join("");
   const shown = all.filter(n => f === "All" || n.type === f);
   const now = shown.filter(n => !n.old).sort((a, b) => SEV_RANK[a.sev] - SEV_RANK[b.sev] || b.at - a.at);
-  const earlier = shown.filter(n => n.old).sort((a, b) => b.at - a.at).slice(0, 24);
-  $("#nActive").innerHTML = now.map(noticeCard).join("") || `<div class="msg">No current ${f === "All" ? "" : f.toLowerCase() + " "}notices.</div>`;
+  const earlier = shown.filter(n => n.old).sort((a, b) => b.at - a.at), limit = S.nEarlier || EARLIER_STEP;
+  fill($("#nActive"), now.map(noticeCard).join("") || `<div class="msg">No current ${f === "All" ? "" : f.toLowerCase() + " "}notices.</div>`);
   $("#nEarlierH").hidden = !earlier.length;
-  $("#nEarlier").innerHTML = earlier.map(noticeCard).join("");
+  fill($("#nEarlier"), earlier.slice(0, limit).map(noticeCard).join(""));
+  const more = $("#nMore"); // not there on a page from before the deploy that added it
+  if (more) { more.hidden = earlier.length <= limit; more.onclick = showMoreEarlier; }
 }
 
 export { noticeType, noticeSeverity, allNotices, renderNotices };

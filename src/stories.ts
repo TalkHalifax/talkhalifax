@@ -1,6 +1,7 @@
 import { Env, User, json, randomId } from "./env";
 import { approvalOn, offerPush, sendDraft, sendUpdate, tellEditor } from "./telegram";
 import { screen } from "./screen";
+import { halifaxDate } from "./notice-dates";
 
 // ---------- When a developing story moves down to Articles ----------
 // All of these must hold, or it has been developing longer than MAX_DEVELOPING.
@@ -22,10 +23,13 @@ export async function tellRoom(env: Env, id: string, body: unknown) {
   }));
 }
 
+/** Moves an article down to Articles, or marks a notice as no longer updated. */
 export async function archiveStory(env: Env, id: string, reason: string) {
-  const res = await env.DB.prepare("UPDATE stories SET stage = 'archived', archived_at = ? WHERE id = ? AND kind = 'article' AND stage = 'developing'")
-    .bind(nowIso(), id).run();
-  if (!res.meta.changes) return false;
+  const moved = await env.DB.prepare("UPDATE stories SET stage = 'archived', archived_at = ? WHERE id = ? AND kind IN ('article', 'notice') AND stage = 'developing' RETURNING kind")
+    .bind(nowIso(), id).first<{ kind: string }>();
+  if (!moved) return false;
+  // A notice has no chat to close
+  if (moved.kind === "notice") return true;
   // The live chat doesn't carry over: the room closes and clears its history
   await tellRoom(env, id, { t: "close", reason });
   await env.DB.batch([
@@ -36,12 +40,12 @@ export async function archiveStory(env: Env, id: string, reason: string) {
 }
 
 export async function reopenStory(env: Env, id: string) {
-  const res = await env.DB.prepare("UPDATE stories SET stage = 'developing', developing_since = ?, archived_at = NULL WHERE id = ? AND kind = 'article' AND stage = 'archived'")
+  const res = await env.DB.prepare("UPDATE stories SET stage = 'developing', developing_since = ?, archived_at = NULL WHERE id = ? AND kind IN ('article', 'notice') AND stage = 'archived'")
     .bind(nowIso(), id).run();
   return !!res.meta.changes;
 }
 
-/** Runs on the cron: moves quiet developing stories down to Articles. */
+/** Runs on the cron: moves quiet developing stories down to Articles. Notices have rules of their own (src/notice-retire.ts). */
 export async function evaluateStages(env: Env) {
   const rows = await env.DB.prepare(
     `SELECT s.id, COALESCE(s.developing_since, s.published_at) AS since, s.last_newsroom_update AS upd,
@@ -75,6 +79,8 @@ const API_NAMES: Record<string, typeof FIELDS[number]> = {
 };
 
 export class NewsroomError extends Error {}
+/** The story changed between reading it and writing it. Nothing was saved. */
+class StoryChanged extends NewsroomError {}
 
 // ---------- A notice's schedule ----------
 const DATE_TIME = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -87,8 +93,8 @@ function scheduleTime(name: string, v: unknown) {
     throw new NewsroomError(`${name} must be an ISO 8601 date and time with a Z or an offset, e.g. 2026-12-20T09:00:00-04:00, or null to clear it.`);
   return utcIso(t);
 }
-// What public/views/notices.js calls urgent, and Halifax Water's cases in LIVE_SQL (src/mcp.ts): keep the three in step
-const URGENT_HEADLINE = /\bboil(?!er)|water quality|emergency|missing|evacuat|shelter in place/i;
+// What public/views/notices.js calls urgent, and Halifax Water's cases in isLive (src/notice-retire.ts): keep the three in step
+const URGENT_HEADLINE = /\bboil(?!er)|water[- ]quality|do[- ]not[- ](drink|consume|use)|emergency|missing|evacuat|shelter[- ]in[- ]place/i;
 /** A notice still in effect until someone says otherwise, so a schedule must never make it read as over. */
 export function isUrgent(id: string, headline: string, section: string) {
   if (LIVE_NOTICE.test(id) || URGENT_HEADLINE.test(headline)) return true;
@@ -120,6 +126,31 @@ function numberOnly(current: Record<string, unknown>, cols: Record<string, unkno
   return changed.length > 0 && changed.every(c => NUMBER_ONLY_FIELDS.has(c) && shape(cols[c]) === shape(current[c]));
 }
 
+/**
+ * Ends or replaces a weather or outage notice without the editor's tap. Only the job in src/notice-retire.ts calls this:
+ * the journalist's own changes go through saveStory, whose approval rules it doesn't touch. It changes the one field, on
+ * the version the job read, so an update that landed meanwhile wins (false), and so does a replacement readers can't open.
+ * An update still waiting for the editor is marked 'expired' with it, since approving one later would undo this: `expired`
+ * is how many. All of it is saved, with its place in the history, or none is.
+ */
+export async function endLiveNotice(env: Env, n: { id: string; version: number }, change: { status_label: "Ended" } | { superseded_by: string }, note: string): Promise<false | { expired: number }> {
+  if (!LIVE_NOTICE.test(n.id)) throw new Error(`${n.id} isn't a weather or outage notice.`);
+  const [col, value] = "status_label" in change ? ["status_label", change.status_label] : ["superseded_by", change.superseded_by];
+  const version = n.version + 1, now = nowIso();
+  const DONE = `id = ? AND version = ? AND ${col} = ? AND update_note = ?`, done = [n.id, version, value, note];
+  const readable = col === "superseded_by" ? " AND EXISTS (SELECT 1 FROM stories r WHERE r.id = ? AND r.kind = 'notice' AND r.stage IN ('developing', 'archived'))" : "";
+  const [res, , expired] = await env.DB.batch([
+    env.DB.prepare(`UPDATE stories SET ${col} = ?, version = ?, updated_at = ?, last_newsroom_update = ?, update_note = ?
+      WHERE id = ? AND kind = 'notice' AND stage = 'developing' AND version = ?${readable}`).bind(value, version, now, now, note, n.id, n.version, ...(readable ? [value] : [])),
+    // What snapshot() saves, as part of the same batch
+    env.DB.prepare(`INSERT INTO story_versions (story_id, version, snapshot, note, created_at, author)
+      SELECT id, version, json_object(${FIELDS.map(f => `'${f}', ${f}`).join(", ")}), ?, ?, 'notices job' FROM stories WHERE ${DONE}`).bind(note, now, ...done),
+    env.DB.prepare(`UPDATE pending_updates SET status = 'expired', decided_at = ? WHERE story_id = ? AND status = 'waiting'
+      AND EXISTS (SELECT 1 FROM stories WHERE ${DONE})`).bind(Date.now(), n.id, ...done),
+  ]);
+  return res.meta.changes ? { expired: expired.meta.changes } : false;
+}
+
 /** Create a story (developing, or a draft held for review) or update an existing one. Shared by the REST endpoint and the MCP tools. */
 export async function saveStory(env: Env, id: string, input: Record<string, unknown>,
   opts: { mode: "create" | "update" | "upsert"; review?: boolean; author?: string; approved?: boolean } = { mode: "upsert" }) {
@@ -141,6 +172,9 @@ export async function saveStory(env: Env, id: string, input: Record<string, unkn
     if (opts.mode === "update") throw new NewsroomError(`No story with id ${id}. Use publish_story to create it.`);
     for (const need of ["kind", "headline", "source_url", "published_at"]) if (cols[need] == null) throw new NewsroomError(`New stories need ${need === "source_url" ? "source" : need === "published_at" ? "publishedAt" : need}.`);
     checkSchedule(id, cols);
+    // The newest of these replaces the others of its kind (src/notice-retire.ts), so a date that's a mistake does harm
+    const dated = LIVE_NOTICE.test(id) && id.match(/-(\d{4}-\d{2}-\d{2})$/)?.[1];
+    if (dated && dated > halifaxDate(Date.now() + 864e5)) throw new NewsroomError(`${id} is dated more than a day ahead. Use the id the conditions tool gives.`);
     // Once the editor's Telegram is set up, every new article waits for approval; notices still publish at once
     const held = opts.review || (cols.kind === "article" && approvalOn(env));
     const stage = held && cols.kind !== "skip" ? "draft" : "developing";
@@ -184,10 +218,12 @@ export async function saveStory(env: Env, id: string, input: Record<string, unkn
   const version = existing.version + 1;
   // An update to an archived article brings it back to Developing, chat and all
   const reopen = existing.stage === "archived" && input.reopen === true;
-  await env.DB.prepare(
+  // Only on what was read above: the job that retires notices writes too
+  const saved = await env.DB.prepare(
     `UPDATE stories SET ${[...sets, "version = ?", "updated_at = ?", "last_newsroom_update = ?", "update_note = ?"].join(", ")}
-       ${reopen ? ", stage = 'developing', developing_since = ?, archived_at = NULL" : ""} WHERE id = ?`,
-  ).bind(...Object.values(cols), version, now, now, note, ...(reopen ? [now] : []), id).run();
+       ${reopen ? ", stage = 'developing', developing_since = ?, archived_at = NULL" : ""} WHERE id = ? AND version = ? AND stage = ?`,
+  ).bind(...Object.values(cols), version, now, now, note, ...(reopen ? [now] : []), id, existing.version, existing.stage).run();
+  if (!saved.meta.changes) throw new StoryChanged("That story changed while this was being saved, so nothing was changed. Read it again with get_story, then retry if the change still applies.");
   await snapshot(env, id, version, note, author);
   // Drafts have no readers yet; everything else tells its room
   if (existing.stage !== "draft") await tellRoom(env, id, { t: "updated", version, note });
@@ -258,7 +294,11 @@ export async function reviewUpdate(env: Env, n: number, action: "approve" | "dis
   const res = await env.DB.prepare("UPDATE pending_updates SET status = ?, decided_at = ? WHERE n = ? AND status = 'waiting'")
     .bind(action === "approve" ? "approved" : "discarded", Date.now(), n).run();
   if (!res.meta.changes) return false;
-  if (action === "approve") await saveStory(env, p.story_id, JSON.parse(p.input), { mode: "update", author: p.author, approved: true });
+  // The tap can't be made twice, so one that meets another write tries again on the newer version
+  if (action === "approve") for (let tries = 3; ; tries--) {
+    try { await saveStory(env, p.story_id, JSON.parse(p.input), { mode: "update", author: p.author, approved: true }); break; }
+    catch (e) { if (!(e instanceof StoryChanged) || tries <= 1) throw e; }
+  }
   return true;
 }
 

@@ -85,15 +85,22 @@ for Halifax, and Nova Scotia Power's outage totals for the province, each with a
   exactly (warning title, area, issued and expiry times; customers without power, number of outages, the time NS Power
   updated it). `source` is the lead's `source_url`, `publishedAt` its `source_published_at`. Never describe the weather
   itself or say where outages are beyond what the output states: the outage totals cover all of Nova Scotia.
-- A weather warning that replaces an earlier one (a watch upgraded to a warning, a new day's warning): publish the new
-  one, then mark the older one `supersededBy` it.
 - Check-ins for these stories use `conditions` instead of `read_release`, and happen every run: `conditions` lists our
-  live notices as `openNotices` (from any day), and `checkin_queue` puts them first, due hourly. A warning no longer
-  listed has ended: update its notice's `statusLabel` to "Ended" with note "Environment Canada ended the warning".
-- Outage notices: update the counts when they change by a lot (half or double). Set `statusLabel` "Restored" once
-  customers out drop below 500. A Restored notice stays Restored until customers out go back above 2,000; then set
-  `statusLabel` "Ongoing" with the new counts. Between 500 and 2,000 leave a Restored notice alone. If outages pass
-  2,000 on a later day, `conditions` gives a new lead: publish it and mark the older notice `supersededBy` the new one.
+  live notices as `openNotices` (from any day).
+- **The site closes these notices, not you.** Every 30 minutes it marks a warning "Ended" once Environment Canada stops
+  listing it, marks an older notice replaced by a newer one of the same kind, and stops updating an outage notice once
+  fewer than 500 customers are out. Never set `statusLabel` "Ended" or "Restored", or `supersededBy`, on a weather or
+  outage notice. When `conditions` gives a new lead (a new day's warning, outages on a later day), just publish it.
+- Outage notices in `openNotices`: update the counts when they change by a lot (half or double).
+- **One that comes back:** an item with a `lead` whose `status` starts with "story", but whose id isn't in
+  `openNotices`, was closed and is in effect again (outages climbing back to 2,000 the same day, or a warning listed
+  again with the same issue date). `get_story` it. Unless it has a `superseded_by`, call `update_story` with the item's
+  current facts, `statusLabel` "Ongoing" and a `note`, plus `reopen: true` if its stage is `archived`. It goes to the
+  editor: `record_checkin` with the pending id ("Sent to the editor on Telegram (u12)").
+  If its `checkin_note` already names a `u<n>`, first call `await_review` with that id and `wait` 0. Propose again only
+  if the decision is "approved", if it's "expired" because the site closed the notice, or if it's "discarded" and
+  `last_checkin_at` is over 3 hours old (it went away and came back). Otherwise change nothing, and `record_checkin`
+  "unchanged" with the same `u<n>` in the notes, every run while `conditions` lists it.
 - A change to one of these notices that only moves numbers, times and dates (new counts and a new "updated" time, in
   the same wording) publishes at once without the editor's tap (`update_story` returns `autoApplied`), and the editor
   is told afterwards. Keep the wording the same so it qualifies; a new status or new wording waits for approval.
@@ -145,28 +152,45 @@ Decide one `kind` per release:
 All kinds:
 - `kind`, `headline`, `source` (the release URL), `publishedAt` (the release's PUBLISHED time, ISO UTC),
   `writtenAt` (now, ISO UTC), `section` (from the release, e.g. "City Hall").
-- `notice` also has: `area` if obvious, `statusLabel` (e.g. "Ongoing", "Update", "Final update", "Lifted"),
+- `notice` also has: `area` if obvious, `statusLabel` (e.g. "Ongoing", "Update", "Final update", "Lifted", "Located"),
   `headline` (plain statement of the situation, under about 100 characters), `dek` (one factual sentence),
   `facts` (copied exactly, as for articles), `body` (1 to 3 short paragraphs restating only what the release says),
   and optional `actions` (1 to 3 points, ONLY the actions the source itself asks people to take, e.g. "avoid the area",
   "boil water for one minute"). A notice shows `actions` first, then `facts`, then `body`, so `body` only adds what
   those two don't say, and one paragraph is often enough.
-  **Scheduled work and closures** also get `startsAt` and `endsAt` when the source states the dates (road work, water
-  shut-offs, trail or facility closures). Readers then see "Upcoming", "Scheduled" or "Scheduled time over" by the
-  clock, without another update.
+  **Scheduled work, closures and events** always get `startsAt` and `endsAt` when the source states the dates (road work,
+  water shut-offs, trail or facility closures). Readers then see "Upcoming", "Scheduled" or "Scheduled time over" by the
+  clock, and the site knows when to stop updating the notice.
   - Copy the dates and times the source gives, as ISO 8601 with Halifax's offset (`-04:00` in winter, `-03:00` in
     summer). "Dec. 16 to 18, 9 a.m. to 4 p.m." is `startsAt` 2026-12-16T09:00:00-04:00 and `endsAt`
     2026-12-18T16:00:00-04:00.
   - A date with no time starts at 00:00:00 and ends at 23:59:00 that day.
-  - If the source gives only an end ("closed until Dec. 20"), set `endsAt` alone. If it gives no end date, leave both
+  - Set `endsAt` whenever the source gives an end, alone if that's all it gives ("closed until Dec. 20"). Without it,
+    "until" followed by anything but a date or time can keep the notice up. If the source gives no end date, leave both
     out. Never estimate either one.
+  - When you can't set them, write the date in the text with its month and day ("Thursday, Nov. 19"), never only a
+    weekday: the site reads the text for dates. If the source gives only a weekday, work out the date from its publish
+    time and write it in `body`, and keep the `facts` value as the source has it. If it could mean two dates, use the
+    source's words.
   - Leave both out for weather warnings, outages, fires, emergencies, advisories and police notices: nobody schedules when
     those end, and a warning must never read as over while it's in effect. The tools refuse times on the urgent ones.
   - Set `statusLabel` to "Upcoming" only when the work hasn't started and you've set both times, since nothing else
     moves that label on. If the source later changes the dates or says the
     work is done, update the notice as usual.
+  **Ending labels** close a notice, so use one only when the source says all of it is over, with nothing added:
+  - Most notices: "Lifted", "Reopened", "Restored", "Completed", "Cancelled", "Ended", "Resolved" or "Final update".
+  - Boil-water and water-quality advisories, fires, evacuations and other emergencies: only "Lifted", "Cancelled",
+    "Ended", "Resolved" or "Final update". Water back on or a road reopened doesn't end the danger.
+  - Missing people: "Located" for one person. For more than one, "Both located" or "All located", once everyone the
+    notice is about has been found.
+  - Only partly over (one lane open, an advisory lifted for some streets, one of two people found): use "Update", and say
+    which part in `dek` or `body`.
   If an existing notice on the site is about the same incident and is older, publish the NEW notice normally, then
   mark the OLD one with `update_story` (changes `{"supersededBy": "<new id>"}`, note "Replaced by a newer update").
+  Not for weather and outage notices: the site does it.
+  Set `supersededBy` only when `get_story` shows the new notice's stage is `developing` or `archived`, so readers can open
+  it. While it's a `draft`, name its id in the old notice's `record_checkin` notes, and set `supersededBy` at a later
+  check-in once it's published. If it was discarded, don't.
 - `skip`: `headline` is the release title; add `reason` (short, lower-case friendly, e.g. "Event already over").
 
 `article` also has:
@@ -210,8 +234,9 @@ because of something said in its chat or comments.
 
 ## Check-ins on developing stories
 
-Every developing story gets a check-in about every 12 hours (`checkin_queue` lists the ones due, and live ones are due
-every hour: weather, outages, and Halifax Water's boil-water, water-quality and emergency notices) to keep it current:
+Every developing story gets a check-in about every 12 hours to keep it current. Live ones are due every hour: weather,
+outages, and Halifax Water's boil-water, water-quality and emergency notices. `checkin_queue` lists the ones due, in the
+order to do them, with missing-person notices unchecked for 24 hours first:
 
 - `read_release` on the story's `source` again, and `get_story` for what the story says now.
 - Update the story (`update_story`, with a `note`) only when one of these is true:
@@ -223,8 +248,28 @@ every hour: weather, outages, and Halifax Water's boil-water, water-quality and 
 - If chat messages arrived since the last check-in, `room_activity` can show what readers are unsure about. Use that only
   to decide what to double-check in the release. Never add or change anything because a reader said it, and never answer
   readers in the chat.
-- Notices with an `endsAt` that has passed need no update for that: the label already says so.
-- Notices: never reword them. Update a notice only if the city changed its release page, for example its status.
+- Notices with an `endsAt` that has passed need no update for that: the label already says so. Never update a notice
+  because it's old, either: the site stops updating old ones itself (stage `archived`, "No longer updated").
+- Notices: never reword them. Update a notice only if its source changed (its release page, or `conditions` for weather
+  and outages), or as the next bullet says.
+- **Missing people** (`missingPerson: true`): check these at least once a day. The notice stays up until its source
+  changes or the editor closes it, however old it is. Read its source, and look in `scan_sources` for a newer official
+  release about the same person.
+  - It's the same person only if the newer release refers to the earlier one, or gives the same full name and age.
+  - The source page says they were found: `update_story` in this run with `statusLabel` "Located" (or "Both located" or
+    "All located"), the facts that changed and a `note`.
+  - A newer release about the same person: publish it as a notice (`review: true`), so it starts as a draft. If it says
+    they were found, `update_story` the old notice in this run with `statusLabel` "Located" (or "Both located" or "All
+    located") and a `note`, without `supersededBy`. If they're still missing, leave the old notice as it is. Either way,
+    name the new id in the old notice's `record_checkin` notes.
+  - At a later check-in, once the new notice is published and no update to the old one is waiting, set `supersededBy` on
+    the old one. If the new notice is already published when you first link them, send the label and `supersededBy` in one
+    `update_story`.
+  - Say how they were found only in the source's words. Never add "safe".
+  - You can't tell if it's the same person: don't link the two or change the old notice. Name both ids in its
+    `record_checkin` notes, and tell the editor with `notify_editor` (agent "cloud-routine"), one note per run. If the
+    notice's last check-in notes already say you told the editor, repeat that in the new notes and don't send it again.
+    If `notify_editor` returns `sent: false`, put it in your run summary and don't record it as told.
 - Finish every check-in with `record_checkin`: `outcome` "updated" or "unchanged", and `notes` saying what you checked.
 
 ## When Halifax Water changes a notice
@@ -234,7 +279,8 @@ in the same run, whatever its stage, and don't wait for it to come due. `read_re
 time), `get_story` if it has a story, and then:
 
 - **A published notice, the page says something new:** `update_story` with what changed, its `statusLabel` if the status
-  did ("Lifted", "Final update"), and a `note`.
+  did ("Lifted", "Final update"), and a `note`. If its stage is `archived` and the work or advisory is ahead or ongoing
+  again, add `reopen: true`, a current `statusLabel`, and the new `startsAt` and `endsAt` (null if the page gives none).
 - **A `skip`, and the work is now ahead or ongoing:** `update_story` with `changes` that turn it into a notice: `kind`
   "notice" and every notice field, following the Halifax Water rules above.
 - **No story (its lead was dropped):** publish it as a notice, or as a `skip` with a `reason`, by the same rules.
@@ -246,6 +292,8 @@ mark. Outcome "updated" or "unchanged", and notes saying what changed on the pag
 ## Rules
 
 - Only facts from the release. No outside knowledge, no guesses about motives, no opinions, no quotes that aren't in it.
+- Never write that something was fixed, reopened, restored or lifted, or that someone was found, unless the source says
+  so. A passed date, a quiet source or a lower count doesn't say it.
 - If the release lacks something a reader would expect (e.g. no deadline), say so plainly rather than filling it in.
 - Use today's date to frame timing honestly: if a survey or event in the release has already closed or passed, say so
   ("The survey closed Oct. 23"), and do not invite people to something that is over.

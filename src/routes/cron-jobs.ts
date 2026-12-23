@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { refreshAlerts } from "../alerts";
 import { checkEvents } from "../events";
 import { startGithubJobs } from "../github-jobs";
+import { retireNotices } from "../notice-retire";
 import { SWEEP_AFTER_DAYS, sweepSubscriptions } from "../push";
 import { evaluateStages } from "../stories";
 import { checkTransitSchedule } from "../transit";
@@ -35,6 +36,7 @@ export const CRON_JOBS: readonly CronJob[] = [
   { key: "alerts", run: refreshAlerts, name: "Weather warnings", does: "Environment Canada banners and notices", every: "30 minutes" },
   { key: "events", run: checkEvents, name: "Events check", does: "Warns when library events stop arriving", every: "30 minutes" },
   { key: "stages", run: evaluateStages, name: "Stages", does: "Moves Developing stories to Articles", every: "30 minutes" },
+  { key: "notices", run: retireNotices, name: "Old notices", does: "Stops updating old notices, and ends weather and outage notices that are over at the source", every: "30 minutes" },
   { key: "transit schedule", run: async () => checkTransitSchedule(), name: "Transit schedule check", does: "Warns from the last day of the map's schedule data", every: "30 minutes" },
   { key: "GitHub jobs", run: startGithubJobs, name: "GitHub jobs", does: "Starts the library events and Transit jobs", every: "30 minutes" },
   { key: "clean-up", run: tidyUp, name: "Clean-up", does: "Expired sessions, links, rate limits and old counts", every: "30 minutes" },

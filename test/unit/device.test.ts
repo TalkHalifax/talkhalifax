@@ -306,6 +306,12 @@ describe("which notices", () => {
     for (const kind of ["article", "skip"]) await notice(kind, { kind });
     expect(await ids()).toEqual(["yes"]);
   });
+  it("never include one we've stopped updating, even an urgent, weather or outage one still inside the week", async () => {
+    await notice("fire", { stage: "archived", headline: "Fire on Barrington Street" });
+    await notice("weather-wind-warning-2026-12-17", { stage: "archived", status_label: "Ongoing" });
+    await notice("ns-power-outages-2026-12-17", { stage: "archived", status_label: "Ongoing" });
+    expect(await ids()).toEqual([]);
+  });
   it("are from the last 7 days, to the second, whatever offset their time is stored with", async () => {
     await notice("edge", { published_at: utc(NOW - 7 * DAY) });
     await notice("old", { published_at: utc(NOW - 7 * DAY - 1000) });
