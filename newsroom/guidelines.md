@@ -165,7 +165,8 @@ All kinds:
     summer). "Dec. 16 to 18, 9 a.m. to 4 p.m." is `startsAt` 2026-12-16T09:00:00-04:00 and `endsAt`
     2026-12-18T16:00:00-04:00.
   - A date with no time starts at 00:00:00 and ends at 23:59:00 that day.
-  - If the source gives only an end ("closed until Dec. 20"), set `endsAt` alone. If it gives no end date, leave both
+  - Set `endsAt` whenever the source gives an end, alone if that's all it gives ("closed until Dec. 20"). Without it,
+    "until" followed by anything but a date or time can keep the notice up. If the source gives no end date, leave both
     out. Never estimate either one.
   - When you can't set them, write the date in the text with its month and day ("Thursday, Nov. 19"), never only a
     weekday: the site reads the text for dates. If the source gives only a weekday, work out the date from its publish
@@ -180,7 +181,8 @@ All kinds:
   - Most notices: "Lifted", "Reopened", "Restored", "Completed", "Cancelled", "Ended", "Resolved" or "Final update".
   - Boil-water and water-quality advisories, fires, evacuations and other emergencies: only "Lifted", "Cancelled",
     "Ended", "Resolved" or "Final update". Water back on or a road reopened doesn't end the danger.
-  - Missing people: only "Located", once everyone the notice is about has been found.
+  - Missing people: "Located" for one person. For more than one, "Both located" or "All located", once everyone the
+    notice is about has been found.
   - Only partly over (one lane open, an advisory lifted for some streets, one of two people found): use "Update", and say
     which part in `dek` or `body`.
   If an existing notice on the site is about the same incident and is older, publish the NEW notice normally, then
@@ -254,12 +256,12 @@ order to do them, with missing-person notices unchecked for 24 hours first:
   changes or the editor closes it, however old it is. Read its source, and look in `scan_sources` for a newer official
   release about the same person.
   - It's the same person only if the newer release refers to the earlier one, or gives the same full name and age.
-  - The source page says they were found: `update_story` in this run with `statusLabel` "Located", the facts that changed
-    and a `note`.
+  - The source page says they were found: `update_story` in this run with `statusLabel` "Located" (or "Both located" or
+    "All located"), the facts that changed and a `note`.
   - A newer release about the same person: publish it as a notice (`review: true`), so it starts as a draft. If it says
-    they were found, `update_story` the old notice in this run with `statusLabel` "Located" and a `note`, without
-    `supersededBy`. If they're still missing, leave the old notice as it is. Either way, name the new id in the old
-    notice's `record_checkin` notes.
+    they were found, `update_story` the old notice in this run with `statusLabel` "Located" (or "Both located" or "All
+    located") and a `note`, without `supersededBy`. If they're still missing, leave the old notice as it is. Either way,
+    name the new id in the old notice's `record_checkin` notes.
   - At a later check-in, once the new notice is published and no update to the old one is waiting, set `supersededBy` on
     the old one. If the new notice is already published when you first link them, send the label and `supersededBy` in one
     `update_story`.

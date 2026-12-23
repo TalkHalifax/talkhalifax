@@ -78,26 +78,29 @@ was fixed.
 | Over by its own words, or replaced | A day after its last update |
 | Missing people, police notices included | Never by age |
 | Other police and RCMP notices, even about a fire or an evacuation | 14 days after its last update |
-| Boil-water, water-quality, fire, evacuation and other emergencies, from anyone but police | Never by age |
+| Boil-water, water-quality, fire, evacuation and other emergencies, from anyone but police. Any mention of a water advisory, an evacuation or sheltering in place counts, unless the whole sentence says there is none | Never by age |
 | Halifax Water repairs | After 3 days with nothing new from us or them, even with no end date given. A listed date still ahead holds it until that day has passed, or until 3 days after it for a start date |
 | Road work, closures, events and other notices that give an end | The day after it: `endsAt` if set, or else the last date in the text, or a start plus a firm length ("for two weeks") |
-| The same, open-ended | Never by age: only a start, "until further notice", no end date or estimate, a loose length ("about two weeks"), "until repairs are complete" with no clear end date, or a sudden closure (a washout, a crash) dated only by when it happened |
+| The same, open-ended | Never by age: only a start, "until further notice", no end date or estimate, a loose length ("about two weeks"), "until" anything that isn't a date or time ("until the culvert is replaced"), unless the notice also gives a clear end date, or a sudden closure (a washout, a crash) dated only by when it happened |
 | The same, with no date, or only dates already past at its last update | After 14 days with no update |
 | Weather and outages | By their source, below |
 
 "Over by its own words" means a label that is a known plain phrase from end to end (`src/notice-words.ts`), such as
 "Lifted", "Road reopened" or "Final update". "One lane reopened" doesn't count. An emergency needs its order or advisory
 lifted, cancelled, resolved, ended or over, or "Final update". A missing-person notice needs "Located", "Found", "Resolved"
-or "Final update", or a headline that plainly says the person was located.
+or "Final update", or a headline that plainly says the person was located. One about more than one person needs "Both
+located", "All located", "Resolved" or "Final update".
 
 An update waiting for the editor for less than 7 days keeps its notice up. Weather and outage notices close without
 approval, with one Telegram note per run:
 - **Weather:** the label becomes "Ended" once Environment Canada hasn't listed it on two reads in a row, at least 20
   minutes apart.
-- **Replaced:** an older weather or outage notice is marked `supersededBy` the newest of the same kind.
+- **Replaced:** an older weather or outage notice is marked `supersededBy` the newest of the same kind that isn't
+  dated ahead of today.
 - **Outages:** the newest notice is retired once fewer than 500 customers are out across the province on two reads in a
   row. Nothing says power was restored.
-- An update to one of these still waiting on Telegram is marked `expired` and can't be approved.
+- An update to one of these still waiting on Telegram is marked `expired` and can't be approved. The Telegram note
+  says how many.
 
 A notice can carry the start and end its source schedules (`starts_at`, `ends_at`; `startsAt` and `endsAt` in the API and tools, null when the source gives none, #179). The label readers see follows the clock: "Upcoming", then "Scheduled", then "Scheduled time over". `get_story` still shows the stored label.
 
@@ -146,12 +149,12 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
   bar's place, and the tab bar is hidden while someone types on a touch phone.
 - **Weather**: icon and "Feels like" in the header (the temperature alone on narrow screens), linking to Environment Canada. Hidden if the reading is over 3 hours old.
 - **Home** (#191): blocks in one order for everyone, from `BLOCKS` in `public/views/home.js`. On a phone, top to bottom:
-  - **The alert bar** under the header holds weather warnings, then urgent notices from the last week, the most urgent
-    first. Any beyond the first fold behind "+N more".
+  - **The alert bar** under the header holds weather warnings, then urgent notices that are current (below), each
+    newest first. Any beyond the first fold behind "+N more".
   - **Right now**: the weather (left out when the reading is over 3 hours old), weather watches and statements, then up
-    to 3 current notices, the most recent first, and All notices. Current means the Notices page's own test: from the last
-    7 days, not resolved, replaced or retired. It never repeats a notice the bar holds. Only the newest power outage notice shows,
-    and none of our weather notices, because Environment Canada's own warnings and watches are already there.
+    to 3 current notices, the most recent first, and All notices. Current means the Notices page's own test: published
+    by its source, posted here or made current again in the last 7 days, and not resolved, replaced or retired. Right now
+    never repeats a notice the bar holds. Only the newest power outage notice shows, and none of our weather notices, because Environment Canada's own warnings and watches are already there.
   - **Developing**: every developing story as a pinned card with its live people count, the most recently updated first.
     Below 760px it's a sideways swipe row, and the next card peeks in.
   - **Today in Halifax**: the next three library events: those still to start, then those under way, then all-day ones.
@@ -201,7 +204,8 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
 - **Moderators**: approve drafts in the browser or on Telegram, remove reported items, ban or ban-and-purge, make reset
   links. Moderators are listed in `ADMIN_USERNAMES` in `wrangler.jsonc`, and for Google sign-in in the `ADMIN_EMAILS` secret.
   - **Moving stories:** a button at the end of a story moves an article between Developing and Articles. On a notice it's
-    "Stop updating (moves to Earlier)" or "Make current again" (#215).
+    "Stop updating (moves to Earlier)" or "Make current again" (#215). A retired notice that says it ended, or was
+    replaced, has no button.
   - **Reports:** signed-in readers flag a chat message (⚑) or a comment (Report). Moderators see open reports on their
     profile and remove the item or dismiss the report. The editor gets a Telegram note on each item's first report.
   - **Bans:** a ban from posting applies to the person's next message, even in an open chat. Ban and purge also removes
