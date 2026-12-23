@@ -317,10 +317,13 @@ describe("6. already ended or replaced", () => {
 // ---------- the job itself ----------
 
 /** A stored notice. Times are a month old unless told otherwise. */
-async function store(id: string, cols: Record<string, unknown> = {}) {
+const store = (id: string, cols: Record<string, unknown> = {}) => insert(id, cols).run();
+/** Many at once, in one trip to the database. */
+const storeMany = (ids: string[]) => env.DB.batch(ids.map(id => insert(id)));
+function insert(id: string, cols: Record<string, unknown> = {}) {
   const at = ago(30 * DAY);
   const r = { id, kind: "notice", stage: "developing", section: "City Hall", headline: `Headline ${id}`, dek: "A dek", source_url: "https://www.halifax.ca/", published_at: at, developing_since: at, last_newsroom_update: at, updated_at: at, ...cols };
-  await env.DB.prepare(`INSERT INTO stories (${Object.keys(r).join(", ")}) VALUES (${Object.keys(r).map(() => "?").join(", ")})`).bind(...Object.values(r)).run();
+  return env.DB.prepare(`INSERT INTO stories (${Object.keys(r).join(", ")}) VALUES (${Object.keys(r).map(() => "?").join(", ")})`).bind(...Object.values(r));
 }
 const setClock = (t: number) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(t); };
 const pend = async (id: string, input: unknown, at = NOW - HOUR) =>
@@ -352,7 +355,7 @@ const run = (at = NOW) => { setClock(at); return retireNotices(tg); };
 
 describe("retiring by age", () => {
   it("archives well over a hundred at once, changing nothing else, and says nothing about it", async () => {
-    for (let i = 0; i < 150; i++) await store(`road-${i}`);
+    await storeMany(Array.from({ length: 150 }, (_, i) => `road-${i}`));
     await store("article", { kind: "article" });
     await store("skip", { kind: "skip" });
     await store("draft", { stage: "draft" });
@@ -701,7 +704,7 @@ describe("13 and 14. the check-in queue", () => {
     expect(await due()).toEqual([{ id: "n", kind: "notice", headline: "Headline n", source: "https://www.halifax.ca/", publishedAt: ago(30 * DAY), lastUpdate: ago(30 * DAY), live: false, missingPerson: false, lastCheckin: ago(20 * HOUR), lastCheckinNotes: "unchanged: fine", chatSinceCheckin: 1 }]);
   });
   it("desk_status counts every overdue check-in, past 50", async () => {
-    for (let i = 0; i < 60; i++) await store(`road-${i}`);
+    await storeMany(Array.from({ length: 60 }, (_, i) => `road-${i}`));
     expect((await tool("desk_status", {})).checkinsOverdue).toBe(60);
   });
 });
@@ -790,6 +793,38 @@ describe("a closure with no end in its words", () => {
   });
 });
 
+describe("a clear end beside vague words", () => {
+  const fact = (...f: [string, string][]) => JSON.stringify(f.map(([k, v]) => ({ k, v })));
+  const parade = (over: Partial<NoticeRow> = {}) => row({
+    published_at: "2026-11-18T15:00:00Z", headline: "Beaver Bank Parade of Lights causes delays on Beaver Bank Road, Sunday, Nov. 22", facts: fact(["Date", "Sunday, Nov. 22"], ["Time", "6 to 7 p.m."]),
+    body: '["Beaver Bank Road is closed until the area reopens to general traffic."]', actions: '["Route 86 will be on detour for the duration of the parade."]', ...over,
+  });
+  const lot = (over: Partial<NoticeRow> = {}) => row({
+    headline: "Amalfi Way Park parking lot closed Dec. 7 to 16", facts: fact(["Dates", "Monday, Dec. 7 to Wednesday, Dec. 16"]), body: '["The lot will be closed and fenced off for the duration of the work."]', ...over,
+  });
+  it("retires on the end that's given: a day with its hours, or a range", () => {
+    turnsAt(parade(), midnight("2026-11-23"));
+    turnsAt(parade({ dek: "The parade starts at 6 p.m. on Sunday, Nov. 22." }), midnight("2026-11-23"));
+    turnsAt(lot(), midnight("2026-12-17"));
+    turnsAt(lot({ body: '["The lot is closed until the work is complete."]' }), midnight("2026-12-17"));
+    turnsAt(row({ headline: "Closed until Dec. 9", body: '["Access is limited until repairs are complete."]' }), midnight("2026-12-10"));
+  });
+  it("takes \"for the duration of\" as saying nothing either way", () => {
+    turnsAt(row({ headline: "Closed Dec. 9 for the duration of the parade" }), midnight("2026-12-10"));
+    expect(retires(row({ headline: "Closed from Dec. 9 for the duration of the work" }), YEARS)).toBe(false);
+  });
+  it("still stays up when nothing gives a clear end", () => {
+    const kept = (n: NoticeRow) => expect(retires(n, YEARS), n.headline).toBe(false);
+    kept(row({ headline: "Closed Dec. 3 until repairs are complete" }));
+    kept(row({ headline: "Closed Dec. 3 until repairs are complete", body: '["Crews are on site from 7 a.m. to 7 p.m."]' }));
+    kept(row({ headline: "Closed until paving is complete", body: '["Water main repairs were completed Dec. 5."]' }));
+    kept(parade({ facts: fact(["Date", "Sunday, Nov. 22"]) }));
+  });
+  it("lets \"until further notice\" and \"no estimate\" win over any date", () => {
+    for (const text of ["The road is closed until further notice.", "There is no estimate for reopening."]) for (const n of [parade(), lot()]) expect(retires({ ...n, body: JSON.stringify([text]) }, YEARS), text).toBe(false);
+  });
+});
+
 describe("more of the same kind, found by going back over the rules", () => {
   const kept = (over: Partial<NoticeRow>) => expect(retires(row(over), YEARS), JSON.stringify(over)).toBe(false);
   it("a headline about one person doesn't end it while the text says another is missing", () => {
@@ -874,10 +909,10 @@ describe("many endings, and one that fails", () => {
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM stories WHERE superseded_by IS NOT NULL").first<{ n: number }>())!.n).toBe(3);
   });
   it("stops at MAX_ENDINGS and leaves the rest for the next run", async () => {
-    for (let i = 0; i < RETIRE_RULES.MAX_ENDINGS + 6; i++) await store(older(i));
+    await storeMany(Array.from({ length: RETIRE_RULES.MAX_ENDINGS + 6 }, (_, i) => older(i)));
     expect((await run()).replaced).toHaveLength(RETIRE_RULES.MAX_ENDINGS);
     expect((await run(NOW + 30 * MIN)).replaced).toHaveLength(5);
-  });
+  }, 20_000); // over a hundred endings, each with its own writes
 });
 
 describe("the conditions tool's openNotices", () => {

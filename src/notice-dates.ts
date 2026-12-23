@@ -39,10 +39,8 @@ const SEASON = /\b(spring|summer|fall|autumn|winter)\s+(?:of\s+)?(20\d\d)\b/gi;
 const NOT = "(?:\\bnot|n['’]t)", SCHEDULE = "(?:estimate\\w*|time ?lines?|timetable|time ?frame|(?:end|reopening|completion|restoration|finish) (?:date|time))";
 /** Said outright: nobody knows when it ends. A date elsewhere in the notice is then something else. */
 const NO_END: RegExp[] = [
-  /\b(until|till) (\w+ ){0,2}notice\b|\buntil further\b|\bindefinite(ly)?\b|\bfor the (rest|remainder|duration|foreseeable)\b/i,
+  /\b(until|till) (\w+ ){0,2}notice\b|\buntil further\b|\bindefinite(ly)?\b|\bfor the (rest|remainder|foreseeable)\b/i,
   /\b(until|through) (the )?(early |late |mid-?)?(spring|summer|fall|autumn|winter)\b(?! (of )?20\d\d)/i,
-  // "until repairs are complete", but not "until repairs are complete, expected Dec. 20"
-  new RegExp(`\\b(?:until|till)\\b(?:(?!${MONTH}\\s*\\d|${WEEKDAY})[^.!?;\\d]){0,80}?\\b(?:complet\\w*|repair\\w*|finish\\w*|done|safe\\w*|clear\\w*|restor\\w*|fixed|remov\\w*|ready|improv\\w*|pass(?:es|ed)|lifted|reopen\\w*|allow\\w*)\\b(?![^.!?;]{0,45}(?:${MONTH}\\s+\\d|\\b${WEEKDAY}))`, "i"),
   /\bat the (very )?earliest\b|\bor (later|longer|beyond)\b|\band beyond\b/i,
   // "at least Dec. 9", "no earlier than Friday"
   new RegExp(`\\b(?:at least|no (?:earlier|sooner) than|not before)\\s+(?:[^.!?;]{0,20}\\s)?(?:${MONTH}|${WEEKDAY})`, "i"),
@@ -53,6 +51,11 @@ const NO_END: RegExp[] = [
   new RegExp(`(?:\\bno word|${NOT}(?:\\s+\\w+){0,3}\\s+(?:known|clear|sure|say|said|saying|know|decided|announced|confirmed)|\\bunknown|\\bunclear)\\b[^.!?;]{0,30}\\b(?:when|how long)\\b`, "i"),
   new RegExp(`\\b(?:is|are|was|were|been)\\s+(?:postponed|delayed|on hold|suspended)\\b(?![^.!?;]{0,30}${MONTH})`, "i"),
 ];
+/** "until repairs are complete", but not "until repairs are complete, expected Dec. 20". Vague, so a clear end anywhere in
+ *  the notice (Mention.clear) wins over it. */
+const UNTIL_DONE = new RegExp(`\\b(?:until|till)\\b(?:(?!${MONTH}\\s*\\d|${WEEKDAY})[^.!?;\\d]){0,80}?\\b(?:complet\\w*|repair\\w*|finish\\w*|done|safe\\w*|clear\\w*|restor\\w*|fixed|remov\\w*|ready|improv\\w*|pass(?:es|ed)|lifted|reopen\\w*|allow\\w*)\\b(?![^.!?;]{0,45}(?:${MONTH}\\s+\\d|\\b${WEEKDAY}))`, "i");
+/** The facts of a one-day event: "Date: Sunday, Nov. 22" and "Time: 6 to 7 p.m." */
+const DATE_FACT = /^(date|day|when)\s*:/i, TIME_FACT = new RegExp(`^times?\\s*:\\s*(?:from\\s+)?${TIME}\\s*${TO}\\s*${TIME}`, "i");
 const LONG = "(?:days|nights|weeks|months|years)";
 /** How long it takes, but not firmly enough to count from. An end that's listed still stands. */
 const NO_LENGTH: RegExp[] = [
@@ -106,7 +109,9 @@ const RANGE_BETWEEN = new RegExp(`^[\\s,]*(?:at\\s+)?(?:${TIME})?[\\s,]*${TO}\\s
 const tidy = (s: string) => s.replace(/\b([ap])\.\s?m\b\.?/gi, "$1m").replace(/\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|Mon|Tues?|Wed|Thurs?|Fri|Sat|Sun|St|Rd|Dr|Ave|Blvd|Hwy|No)\./g, "$1");
 const SENTENCE_END = /[.!?;]\s|\n/;
 
-interface Mention { from: number; to: number; day: string; year: boolean; role: "start" | "end" | "plain" | "aside"; exact?: boolean }
+/** `clear` is an end given outright: a range, "until" or "ends" a date, or a day with its hours. "Repairs completed Dec. 5"
+ *  is an end of something, but perhaps not of this. */
+interface Mention { from: number; to: number; day: string; year: boolean; role: "start" | "end" | "plain" | "aside"; exact?: boolean; clear?: boolean }
 
 function nextWeekday(day: string, name: string, orSame: boolean) {
   const want = WEEKDAYS.indexOf(name.slice(0, 3).toLowerCase()), is = new Date(day).getUTCDay();
@@ -130,15 +135,20 @@ function mentionsIn(text: string, published: number): Mention[] {
     if (!day) return;
     const from = m.index!, to = from + m[0].length;
     const before = text.slice(Math.max(0, from - 80), from).split(SENTENCE_END).pop()!, after = text.slice(to, to + 90).split(SENTENCE_END)[0];
-    let near = -1, said: Mention["role"] = "plain";
-    for (const [r, cue] of ROLES) for (const c of before.matchAll(cue)) if (c.index + c[0].length >= near) { near = c.index + c[0].length; said = r; }
+    let near = -1, said: Mention["role"] = "plain", clear = false;
+    for (const [r, cue] of ROLES) for (const c of before.matchAll(cue)) if (c.index + c[0].length >= near) {
+      near = c.index + c[0].length; said = r; clear = r === "end" && /^\s*(until|till|ends|end|to|through|thru|[-–—])/i.test(c[0]);
+    }
     if (/\bweek of\s+$/i.test(before)) day = addDays(day, 6);
     if (ONWARD.test(after)) said = "start";
-    else if (said === "plain") said = WINDOW_AFTER.test(after) ? "end" : STARTS_AFTER.test(after) && !ENDS_AFTER.test(after) ? "start" : "plain";
-    found.push({ from, to, day, year, role: role ?? said });
+    else if (said === "plain") {
+      clear = WINDOW_AFTER.test(after);
+      said = clear ? "end" : STARTS_AFTER.test(after) && !ENDS_AFTER.test(after) ? "start" : "plain";
+    }
+    found.push({ from, to, day, year, role: role ?? said, clear: clear && !role && said === "end" });
     const weekday = text.slice(to).match(TO_WEEKDAY)?.[1];
-    if (weekday) found.push({ from, to, day: nextWeekday(day, weekday, false), year, role: "end", exact: true });
-    else if (TO_NEXT_DAY.test(text.slice(to))) found.push({ from, to, day: addDays(day, 1), year, role: "end", exact: true });
+    if (weekday) found.push({ from, to, day: nextWeekday(day, weekday, false), year, role: "end", exact: true, clear: true });
+    else if (TO_NEXT_DAY.test(text.slice(to))) found.push({ from, to, day: addDays(day, 1), year, role: "end", exact: true, clear: true });
   };
 
   for (const m of text.matchAll(ISO_DAY)) add(m, realDay(+m[1], +m[2], +m[3]), true);
@@ -155,7 +165,7 @@ function mentionsIn(text: string, published: number): Mention[] {
     // The second half of a range is its end, whatever comes before the first half
     const at = found.length;
     add(m, last, !!m[4], broken ? "start" : undefined);
-    if (ranged && !broken && found[at]) found[at].role = "end";
+    if (ranged && !broken && found[at]) { found[at].role = "end"; found[at].clear = true; }
   }
   for (const m of text.matchAll(DAY_MONTH)) {
     const month = monthNo(m[2]);
@@ -177,7 +187,7 @@ function mentionsIn(text: string, published: number): Mention[] {
   for (let i = 1; i < found.length; i++) {
     const a = found[i - 1], b = found[i];
     if (a.from === b.from || !RANGE_BETWEEN.test(text.slice(a.to, b.from))) continue;
-    b.role = "end";
+    b.role = "end"; b.clear = true;
     if (!b.year) for (let y = 0; y < 3 && b.day < a.day; y++) b.day = realDay(+b.day.slice(0, 4) + 1, +b.day.slice(5, 7), +b.day.slice(8)) ?? addDays(b.day, 366);
   }
   return found;
@@ -191,13 +201,15 @@ function latestDate(parts: string[], published: number) {
   let day = latest(all);
   const last = all.filter(m => m.day === day), begun = latest(all.filter(m => m.role !== "end"));
   const until = parts.filter(t => !PART_REOPENS.test(t)).map(t => t.match(UNTIL_WEEKDAY)?.[1]).filter(w => w !== undefined).map(w => nextWeekday(day, w, true)).sort().pop();
-  const end = !!until || last.some(m => m.role === "end");
+  // A one-day event's date and hours, when no later day is listed
+  const event = parts.some(t => TIME_FACT.test(t)) && parts.some(t => DATE_FACT.test(t) && mentionsIn(t, published).some(m => m.day === day && m.role === "plain"));
+  const end = !!until || event || last.some(m => m.role === "end"), clear = !!until || event || last.some(m => m.clear);
   // A date given as a start stays one, even if it's also listed plainly, until something says it's the end
   const start = !end && last.some(m => m.role === "start");
   if (until) day = until;
   // "9 p.m. to 5 a.m." runs into the morning after the last date
   else if (!start && !last.some(m => m.exact) && parts.some(t => OVERNIGHT.test(t))) day = addDays(day, 1);
-  return { day, start, end, begun };
+  return { day, start, end, clear, begun };
 }
 
 /** The latest date the texts list, as it stands, and whether it's when something starts. Null when there is none. */
@@ -211,7 +223,7 @@ export function listedDates(texts: string[], published: number): ListedDates {
   const parts = texts.map(tidy), said = (r: RegExp) => parts.some(t => r.test(t));
   if (NO_END.some(said)) return { says: "no end" };
   const d = latestDate(parts, published);
-  if (!d?.end && NO_LENGTH.some(said)) return { says: "no end" };
+  if ((!d?.clear && said(UNTIL_DONE)) || (!d?.end && NO_LENGTH.some(said))) return { says: "no end" };
   const days = Math.max(0, ...parts.map(durationDays)), from = d ? d.begun : halifaxDate(published);
   if (days && from) {
     const over = addDays(from, days);
