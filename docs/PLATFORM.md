@@ -1,6 +1,6 @@
 # TalkHalifax: the platform as it is
 
-_A record of everything running. Last updated December 21, 2026. Update it when something changes._
+_A record of everything running. Last updated December 23, 2026. Update it when something changes._
 
 Live at https://talkhalifax.ca (`talkhalifax.com` and `.org` redirect there). The old
 `talkhalifax.alexwmmolloy.workers.dev` address redirects browsers and still serves the agents, Telegram and the Events job. Repo: github.com/TalkHalifax/talkhalifax (moved from a personal account to the TalkHalifax organization on Nov. 7, 2026).
@@ -25,11 +25,12 @@ Live at https://talkhalifax.ca (`talkhalifax.com` and `.org` redirect there). Th
 
 | Part | Where | What it does |
 |---|---|---|
-| Worker | `src/index.ts` | Routing (`/api/*`, `/auth/*`, chat rooms, the newsroom and Telegram), security headers, the 30-minute cron (current weather, weather warnings, a check that library events are arriving, story stages, a check on the Transit schedule's end date, starting the GitHub jobs, clean-up, and the daily alert address clean-up, `push sweep`, since #58). The cron's jobs are one list, `CRON_JOBS` in `src/routes/cron-jobs.ts`, which the admin data reads too |
+| Worker | `src/index.ts` | Routing (`/api/*`, `/auth/*`, chat rooms, the newsroom and Telegram), security headers, the 30-minute cron (current weather, weather warnings, a check that library events are arriving, story stages, old notices (#215), a check on the Transit schedule's end date, starting the GitHub jobs, clean-up, and the daily alert address clean-up, `push sweep`, since #58). The cron's jobs are one list, `CRON_JOBS` in `src/routes/cron-jobs.ts`, which the admin data reads too |
 | API routes | `src/routes/` | The site's own `/api/*` handlers, one module per area: `me` (your account, your messages, deleting it), `stories`, `users` (public profiles), `reports`, `mod-tools` (bans, reset links), `comments`, `review` (held drafts, moving stories between stages), `page-stats`. `story-rows.ts` holds the shared story query. `src/index.ts` tries them in order, with the hand-offs to weather, alerts, Transit, events, push and the newsroom between `page-stats` and `comments` |
 | Auth | `src/auth.ts` | Password and Google sign-in, sessions (HttpOnly cookie; D1 stores only the SHA-256 of the session id, and raw ids from before #122 are rewritten on next use until #123 removes that), Turnstile, reset links, rate limits. Dev sign-in works only on localhost, and only when `.dev.vars` sets `DEV_LOGIN=1` |
 | Halifax Water | `src/halifax-water.ts` | Reads its listing pages (it has no feed), sets how soon each is worked (on the site, only a boil-water advisory pins to Home), and strips the site-wide banner from its pages |
 | Stories | `src/stories.ts` | Saving stories and versions, Developing → Articles, comments, approvals |
+| Old notices | `src/notice-retire.ts`, `src/notice-dates.ts` | The cron job `notices` (#215): retires old notices, and ends or replaces weather and outage notices, by the rules under [Content model](#content-model). `notice-dates.ts` finds the last date a notice's own words give. If a source can't be read, nothing is retired or ended on its word |
 | Share links and cards | `src/routes/share.ts`, `src/routes/share-card.ts` (with `share-card-logo.ts` and `share-card-widths.ts`) | `/s/<id>` and `/og/<id>-v<version>.png` (#142), below. Cards are drawn with resvg in WebAssembly and three bundled fonts (licences in `THIRD-PARTY-NOTICES.md`), started on the first card, never at Worker startup |
 | Chat rooms | `src/room.ts` | One Durable Object per story: history, presence, typing, screening, bans, removals |
 | Screening | `src/screen.ts` | Rules (slurs, phone numbers, emails, new-account links), then Llama Guard with a 3 s limit. Past the limit, or when the model can't be reached, the message posts on the rules alone |
@@ -65,7 +66,30 @@ And a **stage**:
 - `draft`: waiting for the editor (every new article when Telegram is on, and anything sent with `review: true`).
 - `developing`: on Home with a live chat. Articles move to Articles once quiet: no newsroom update for 12 hours and
   no chat for 3 hours, or after a week.
-- `archived`: under Articles, chat closed, comments open. A significant follow-up can reopen it.
+- `archived`: an article is under Articles, chat closed, comments open. A notice is retired: under Earlier on the Notices
+  page, out of check-ins and never current. A significant follow-up can reopen either.
+
+**When a notice retires** (#215). The `notices` cron job checks every 30 minutes. A retired notice reads "No longer
+updated", unless its own label already says how it ended. That says only that we stopped updating it, never that anything
+was fixed.
+
+| Notice | Retires |
+|---|---|
+| Ended by its label, or replaced | A day after its last update |
+| Road work, closures, events and other city notices | The day after the last date it lists. With no usable date, after 14 days with no update. One with only a start, or no end date, stays up |
+| Halifax Water repairs | After 3 days with nothing new from us or them, unless a date it lists is still ahead (or, for a start date, under 3 days past) |
+| Police and RCMP | 14 days after its last update |
+| Missing people; boil-water, water-quality and other emergencies (outside police notices) | Never by age |
+| Weather and outages | By their source, below |
+
+An update waiting for the editor for less than 7 days keeps its notice up. Weather and outage notices close without
+approval, with one Telegram note per run:
+- **Weather:** the label becomes "Ended" once Environment Canada hasn't listed it on two reads in a row, at least 20
+  minutes apart.
+- **Replaced:** an older weather or outage notice is marked `supersededBy` the newest of the same kind.
+- **Outages:** the newest notice is retired once fewer than 500 customers are out across the province on two reads in a
+  row. Nothing says power was restored.
+- An update to one of these still waiting on Telegram is marked `expired` and can't be approved.
 
 A notice can carry the start and end its source schedules (`starts_at`, `ends_at`; `startsAt` and `endsAt` in the API and tools, null when the source gives none, #179). The label readers see follows the clock: "Upcoming", then "Scheduled", then "Scheduled time over". `get_story` still shows the stored label.
 
@@ -99,6 +123,11 @@ P3 `decisions`, P4 `community`.
 `claim_lead`, `complete_lead`, `room_activity`, `checkin_queue`, `record_checkin`, `await_review`,
 `desk_status` (the newsroom at a glance), `notify_editor` (a plain note to the editor on Telegram, 24 a day).
 
+`checkin_queue` gives the check-ins due, in the order to do them: missing-person notices unchecked for 24 hours
+(`missingPerson: true`), then live notices, due hourly (`live: true`: weather, outages and urgent Halifax Water ones),
+then other stories unchecked for 12 hours. At most 3 of every 5 are live while others are due. Ended notices aren't live,
+and replaced or retired ones aren't listed. `desk_status` counts every overdue check-in.
+
 From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json | @file.json]`.
 
 ## Site features
@@ -113,7 +142,7 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
     first. Any beyond the first fold behind "+N more".
   - **Right now**: the weather (left out when the reading is over 3 hours old), weather watches and statements, then up
     to 3 current notices, the most recent first, and All notices. Current means the Notices page's own test: from the last
-    7 days, not resolved or replaced. It never repeats a notice the bar holds. Only the newest power outage notice shows,
+    7 days, not resolved, replaced or retired. It never repeats a notice the bar holds. Only the newest power outage notice shows,
     and none of our weather notices, because Environment Canada's own warnings and watches are already there.
   - **Developing**: every developing story as a pinned card with its live people count, the most recently updated first.
     Below 760px it's a sideways swipe row, and the next card peeks in.
@@ -133,7 +162,7 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
 - **Transit** (`#transit`, or `#transit-<route>`): a live map of every bus and ferry (MapLibre, OpenFreeMap tiles),
   updated every 15 seconds. Pick a route to see only it and its line; tap a vehicle for its headsign, next stop, speed,
   seats and the route's service alerts.
-- **Articles** and **Notices**: archived articles and current notices.
+- **Articles** and **Notices**: archived articles, and current notices with the rest under Earlier, 24 at a time.
 - **Events** (`#events`): what's on at the libraries over the next two weeks, filtered by when, who it's for and area,
   with Highlights from the library's featured events, special events and performances.
 - **Alerts**, a section of the profile (old `#alerts` links scroll to it; no account needed): turn push alerts on for urgent notices, pick kinds (weather, outages, roads and transit,
@@ -163,6 +192,8 @@ From a terminal or a cloud routine: `node scripts/newsroom.mjs tool <name> [json
   byline links to hers).
 - **Moderators**: approve drafts in the browser or on Telegram, remove reported items, ban or ban-and-purge, make reset
   links. Moderators are listed in `ADMIN_USERNAMES` in `wrangler.jsonc`, and for Google sign-in in the `ADMIN_EMAILS` secret.
+  - **Moving stories:** a button at the end of a story moves an article between Developing and Articles. On a notice it's
+    "Stop updating (moves to Earlier)" or "Make current again" (#215).
   - **Reports:** signed-in readers flag a chat message (⚑) or a comment (Report). Moderators see open reports on their
     profile and remove the item or dismiss the report. The editor gets a Telegram note on each item's first report.
   - **Bans:** a ban from posting applies to the person's next message, even in an open chat. Ban and purge also removes
@@ -180,7 +211,7 @@ Backing up and restoring this data: [RECOVERY.md](RECOVERY.md). D1 Time Travel c
 
 `users`, `sessions`, `auth_throttle` (rate limits, cleared after a day), `stories`, `story_versions`, `room_stats`,
 `message_index` (a copy of every chat message), `comments`, `story_likes` (one row per reader per liked story; accounts
-are never hard-deleted, so `src/moderation.ts` removes likes itself rather than relying on the foreign-key cascade), `feeds` (cached weather, weather warnings and library events, plus the cron's failure counts and when the alert clean-up last ran, `push-sweep`), `leads`,
+are never hard-deleted, so `src/moderation.ts` removes likes itself rather than relying on the foreign-key cascade), `feeds` (cached weather, weather warnings and library events, plus the cron's failure counts, when the alert clean-up last ran, `push-sweep`, and which weather and outage notices were off their source's list at the last read, `notice-watch`), `leads`,
 `pending_updates`, `reports`, `password_resets`, `push_subs` (one row per browser with alerts on: its push address,
 keys, kinds and quiet hours; not tied to an account), `story_traffic` (each story's impressions and clicks per hour, kept 400 days), `online_samples` (pages open, every 5 minutes, kept 90 days). `stories.push_sent_at` and `push_count` record a sent alert. Live chat history itself lives in each room's Durable Object storage.
 
@@ -257,8 +288,6 @@ See [OPERATING-MODEL.md](OPERATING-MODEL.md) for what each one does. Debt and ga
 
 ## Known issues and gaps
 
-- **Notices never retire on their own.** Only articles move out of developing, so a notice stays current until someone ends
-  or replaces it, and old ones use up the journalist's check-ins (#203).
 - **The r/halifax feed refuses the Worker** (HTTP 429 for weeks, 404 on Dec. 21, 2026), so the Reddit signal is missing.
   The journalist reports it and carries on (#211).
 - **The library's events feed refuses requests from Cloudflare** (HTTP 403), so GitHub Actions fetches it.

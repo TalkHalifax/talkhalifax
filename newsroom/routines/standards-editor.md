@@ -22,7 +22,8 @@ Each run:
 4. If a story has a clear error, call `tool update_story` (author "standards-editor") with only the fields that fix
    it and a `note` readers will see ("Corrected the open house time to 6 p.m."). If it says an update is already
    waiting for that story, leave it and list it in your note. Don't propose changes of taste or wording that the
-   guidelines allow.
+   guidelines allow. The site ends, replaces and retires weather and outage notices itself, so never propose a
+   `statusLabel`, `supersededBy` or `reopen` for one.
 5. If you proposed any fix or found a problem you couldn't fix, send one `tool notify_editor` (fields `agent`
    "standards-editor" and `text`, not `message`): "Standards check, <date>: checked N stories." then one line per problem: story id, what was
    wrong, what you proposed (or "needs you"). If everything was right, send nothing.

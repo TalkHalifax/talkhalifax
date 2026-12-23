@@ -1,7 +1,7 @@
 # TalkHalifax: roadmap
 
-_Redrawn December 21, 2026 from [VISION.md](VISION.md). The order is a proposal until the editor approves it. VISION.md
-says why, this file says what's next and in what order, and the
+_Redrawn December 21, 2026 from [VISION.md](VISION.md). Last updated December 23, 2026. VISION.md says why, this file
+says what's next and in what order, and the
 [tech debt issues](https://github.com/TalkHalifax/talkhalifax/issues?q=is%3Aissue+is%3Aopen+label%3A%22tech+debt%22)
 hold what we owe._
 
@@ -11,7 +11,7 @@ step waits for it. There are no dates except where something really has one.
 
 | Step | What | Status |
 |---|---|---|
-| 1 | Keep it true | Next |
+| 1 | Keep it true | Started |
 | 2 | Finish Home | Steps 1 to 3 of 5 live |
 | 3 | One design, shared | Agreed, not started |
 | 4 | Ready for people's accounts and words | Not started |
@@ -22,8 +22,6 @@ step waits for it. There are no dates except where something really has one.
 
 A calm app is no use if a notice on it is out of date.
 
-- **Retire old notices, and check the ones that matter** (#203). Notices never leave today, so old ones crowd out the
-  checks on newer ones. The editor first decides when each kind stops being current.
 - **Weather warnings:** none missing from Home, none shown after they end (#193).
 - **Dates checked when a story is saved** (#194).
 - **Deleted words are really gone,** even when a delete fails halfway (#181), and replies don't vanish (#182).
@@ -126,5 +124,7 @@ These don't wait for a step, and none of them should delay one.
 - **Phase 6** (November and December 2026): installable app, offline reading, push alerts, Events, the Transit map,
   Halifax Water notices, share links and cards, the admin site in its own repo, the tab bar, the new Home, the landing
   page and the device feed.
+- **Step 1, Keep it true** (from December 2026): old notices retire on their own, and missing-person notices are checked
+  first once they've gone a day without a check (#203, done by #215).
 
 [PLATFORM.md](PLATFORM.md) describes all of it as it works today.

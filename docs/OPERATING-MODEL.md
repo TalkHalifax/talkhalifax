@@ -1,6 +1,6 @@
 # TalkHalifax operating model
 
-_How the newsroom runs around the clock: who does what, when, and how the editor stays in control from Telegram. Last updated December 21, 2026._
+_How the newsroom runs around the clock: who does what, when, and how the editor stays in control from Telegram. Last updated December 23, 2026._
 
 ## The team
 
@@ -8,8 +8,13 @@ One human and a set of agents. Agents do the watching, writing, checking and rep
 
 ### The editor (human)
 
-- Approves or discards every new article and every change to a published story, from Telegram. The exception is a
-  numbers-only change to a live weather or outage notice, which goes live at once and is reported after.
+- Approves or discards every new article and every change to a published story, from Telegram. Two things go live without
+  a tap:
+  - a numbers-only change to a live weather or outage notice, reported after;
+  - the site's own job for old notices (#215). It ends, replaces or stops updating weather and outage notices by what
+    their source says, with one note per run, and closes any update to them still waiting on Telegram. It retires other
+    old notices by the rules in [PLATFORM.md](PLATFORM.md#content-model), without a note.
+- Can stop updating a notice, or make it current again, from its page on the site.
 - Approves sensitive stories (police, health, people named) before they publish.
 - Decides which new notices go out as push alerts: each live notice that someone has alerts on for arrives with
   "Send alert" and "No alert" buttons. Nothing is pushed without that tap.
@@ -28,7 +33,7 @@ None of them edit the repo.
 
 | Role | Agent name | Schedule (Halifax, AST) | Job | Talks to Telegram |
 |---|---|---|---|---|
-| **Journalist** (Tessa Aldridge) | `cloud-routine` | Every hour at :05 | Scan sources, file and work up to 5 leads, check in on up to 5 developing stories | Drafts and updates, through approvals |
+| **Journalist** (Tessa Aldridge) | `cloud-routine` | Every hour at :05 | Scan sources, file and work up to 5 leads, check in on up to 5 developing stories | Drafts and updates, through approvals; a note only when it can't tell whether two releases are about the same missing person |
 | **Desk editor** | `desk-editor` | 7:00 and 19:00 | Read `desk_status`; one briefing: what's waiting for you, open reports, overdue check-ins, stuck leads, the busiest rooms, what was published | One note per run |
 | **Standards editor** | `standards-editor` | 5:15 daily | Re-check every story published or changed in the last 24 hours against its source and the guidelines; propose fixes with `update_story` | Fixes through approvals; one note only if it found problems |
 | **Site reliability** | `site-reliability` | Every 6 hours at :35 | Check pages, APIs, newsroom tools and data freshness (weather warnings, events, journalist activity) | One note only when something is wrong |
@@ -103,7 +108,7 @@ follow: their definitions and their policies.
  every 6h (:35)   Site reliability: health check                         → note only if broken
  19:00            Desk editor: evening briefing                          → note on Telegram
  Mondays 10:00    Source scout: proposals for new sources                → note on Telegram
- every 30 min     Worker cron: weather, weather warnings, events check, Developing → Articles, clean-up, starts the jobs below
+ every 30 min     Worker cron: weather, weather warnings, events check, Developing → Articles, old notices, clean-up, starts the jobs below
  every day        GitHub Action, started by the cron: build a new Transit schedule on a branch and open an issue to merge it
  every 6 hours    GitHub Action, started by the cron: fetch library events and post them to the site
 ```
@@ -116,10 +121,11 @@ follow: their definitions and their policies.
 | ✏️ Change to a published story | Journalist, standards editor (`update_story`) | Approve / Discard |
 | 📣 Send this notice as a push alert? (only when some readers have that kind of alert on) | The Worker, when a notice goes live | Send alert / No alert |
 | 🔢 Updated without approval (new numbers on a live weather or outage notice) | Journalist, standards editor (`update_story`) | No |
-| 🛠 Site cron failed twice in a row (weather, weather warnings, events, Transit schedule from its last day, stages, clean-up), then recovered | The Worker | No |
+| 🗂 Weather and outage notices closed without approval (ended, replaced or no longer updated) | The Worker | No |
+| 🛠 Site cron failed twice in a row (weather, weather warnings, events, Transit schedule from its last day, stages, old notices, clean-up), then recovered | The Worker | No |
 | 🚩 First report on a message or comment | Readers | No (review on the site) |
 | 👋 Journalist profile created | Journalist | No |
-| 🤖 Briefing, audit, health or scouting note | Desk, standards, reliability, scout (`notify_editor`) | No |
+| 🤖 Briefing, audit, health, scouting or missing-person note | Desk, standards, reliability, scout, journalist (`notify_editor`) | No |
 
 If Telegram is off (the bot token or chat id missing), new articles publish without approval and `notify_editor`
 does nothing. Keep it on.
