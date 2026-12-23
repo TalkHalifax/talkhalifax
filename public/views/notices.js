@@ -31,8 +31,10 @@ function allNotices() {
   for (const n of S.stories || []) {
     if (n.kind !== "notice") continue;
     const type = noticeType(n), sev = noticeSeverity(n, type);
+    // A week from when it was published, or from when a moderator made it current again (developingSince)
+    const since = Math.max(tms(n.publishedAt), tms(n.developingSince) || 0);
     out.push({ id: n.id, type, sev, status: n.statusLabel, title: n.headline, dek: n.dek, area: n.area, at: tms(n.publishedAt),
-      old: sev === "resolved" || Date.now() - tms(n.publishedAt) > 7 * 864e5, link: `data-article="${esc(n.id)}"` });
+      old: sev === "resolved" || Date.now() - since > 7 * 864e5, link: `data-article="${esc(n.id)}"` });
   }
   for (const a of (S.alerts && S.alerts.items) || []) {
     if (a.cat !== "Weather") continue;

@@ -1,5 +1,5 @@
 import { $, esc, fmt, hm as fmtHm, shortDate as fmtShortDate, fullDate, S, tms, loadingMsg, reducedMotion, likeButton, avatar } from "../app.js";
-import { allNotices, noticeType, noticeSeverity } from "./notices.js";
+import { allNotices, noticeType } from "./notices.js";
 
 // ---------- Home ----------
 // Home is the blocks in BLOCKS, at the end of this file: Urgent, Right now, Developing, Today, Latest and the end. Each has
@@ -9,7 +9,6 @@ import { allNotices, noticeType, noticeSeverity } from "./notices.js";
 const VIEWER_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4.2" fill="currentColor"/><path d="M3.8 21c.9-4.2 4.2-6.6 8.2-6.6s7.3 2.4 8.2 6.6z" fill="currentColor"/></svg>';
 const BUBBLE_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5h16v10.5H9.5L5 20v-4H4z"/></svg>';
 
-const WEEK = 7 * 864e5;
 const LATEST_MAX = 8;
 const RAIL_NOTICES = 3;
 const TODAY_MAX = 3;
@@ -36,11 +35,12 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 /** Weather warnings go in the alert bar; watches and statements in the column. */
 const inBar = a => a.cat === "Weather" && a.kind === "Warning";
 const byPublished = (a, b) => tms(b.publishedAt) - tms(a.publishedAt);
-/** City notices from the last week that are urgent, newest first. The alert bar holds every one of them, and "Right now"
- *  leaves every one of them out. */
-const urgentNotices = () => (S.stories || [])
-  .filter(n => n.kind === "notice" && Date.now() - tms(n.publishedAt) < WEEK && noticeSeverity(n, noticeType(n)) === "urgent")
-  .sort(byPublished);
+/** Current city notices (allNotices' old) that are urgent, newest first. The alert bar holds every one of them, and "Right
+ *  now" leaves every one of them out. */
+function urgentNotices() {
+  const urgent = new Set(allNotices().filter(n => !n.old && n.sev === "urgent").map(n => n.id));
+  return (S.stories || []).filter(n => n.kind === "notice" && urgent.has(n.id)).sort(byPublished);
+}
 const noticeLabel = n => noticeType(n) + (n.statusLabel ? " · " + n.statusLabel : "");
 
 const updated = x => Math.max(tms(x.lastUpdate), tms(x.developingSince), tms(x.publishedAt));

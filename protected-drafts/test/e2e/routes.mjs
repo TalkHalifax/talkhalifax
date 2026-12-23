@@ -147,7 +147,7 @@ const SEED_LATEST = [
   apiUser("u_e2e_writer", "newsroom", "e2e-writer", "Tessa Writer", "journalist"),
   "UPDATE stories SET author_id = 'u_e2e_writer' WHERE id = 'e2e-long';",
 ].join(" ");
-// Six City Hall notices, none current and urgent, and none at `now`, so "Right now" (the three notices at `now` fill it), the alert
+// Eight City Hall notices, none current and urgent, and none at `now`, so "Right now" (the three notices at `now` fill it), the alert
 // bar, the LIVE count and Articles don't change. On Notices, e2e-notice-updated is current (City, info); e2e-notice-ended ("ended") and
 // e2e-notice-superseded (superseded_by) are resolved, so under Earlier. The draft never leaves the database.
 // #215: e2e-notice-retired has an urgent headline and is hours old, so only its stage keeps it out of the bar, the rail and
@@ -164,6 +164,9 @@ const SEED_MIXED = [
   `UPDATE stories SET status_label = 'Upcoming', starts_at = '${hoursBefore(5)}', ends_at = '${hoursBefore(1)}' WHERE id = 'e2e-notice-superseded';`,
   mixedNotice("e2e-notice-retired", "archived", "House fire on one street", hoursBefore(8), { updated: hoursBefore(7), version: 2 }),
   mixedNotice("e2e-notice-over", "archived", "A notice about a closed trail", hoursBefore(30), { updated: hoursBefore(26), version: 2 }),
+  // Published ten days ago, for a moderator to make current again; and one replaced by a notice readers can't open (a draft)
+  mixedNotice("e2e-notice-old", "archived", "Wildfire near one lake", hoursBefore(240)),
+  mixedNotice("e2e-notice-orphan", "archived", "A notice with a hidden replacement", hoursBefore(20), { supersededBy: "e2e-notice-draft" }),
   "UPDATE stories SET status_label = 'Ongoing', update_note = 'Crews are on site' WHERE id = 'e2e-notice-retired';",
   "UPDATE stories SET status_label = 'Ended', update_note = 'The trail is open' WHERE id = 'e2e-notice-over';",
 ].join(" ");
@@ -171,7 +174,7 @@ const SEED_MIXED = [
 // e2e-long (two days). Never a notice, a draft or a developing article.
 const LATEST_IDS = ["e2e-article", "e2e-api-archived", "e2e-long"];
 // Every published notice in the seed: none is in Latest, and each is listed on Notices
-const NOTICE_IDS = ["hw-e2e-boil", "hw-e2e-shutoff", "hw-e2e-changed", "e2e-notice", "e2e-notice-updated", "e2e-notice-ended", "e2e-notice-superseded", "e2e-notice-retired", "e2e-notice-over"];
+const NOTICE_IDS = ["hw-e2e-boil", "hw-e2e-shutoff", "hw-e2e-changed", "e2e-notice", "e2e-notice-updated", "e2e-notice-ended", "e2e-notice-superseded", "e2e-notice-retired", "e2e-notice-over", "e2e-notice-old", "e2e-notice-orphan"];
 // This run's marker: a user only this run's data has, so the Worker on the port can be checked as ours. A user, not a
 // story, since some checks count stories exactly: Developing pins exactly three, and Latest has exactly LATEST_IDS.length
 // cards (the #62 T2 Latest checks, the offline check, and the equal-height checks).
@@ -1247,6 +1250,8 @@ try {
       ok(over.opened && over.kicker.endsWith("Ended") && over.lines.length === 1 && over.lines[0].startsWith("Latest update") && over.lines[0].includes("The trail is open"), `${label}: one whose label says how it ended keeps its last update, without the line`, JSON.stringify(over));
       const replaced = await read("e2e-notice-superseded", "A notice that was replaced");
       ok(replaced.opened && replaced.newer === "e2e-notice" && !replaced.lines.length, `${label}: a replaced one points to the newer notice, without the line`, JSON.stringify(replaced));
+      const orphan = await read("e2e-notice-orphan", "A notice with a hidden replacement");
+      ok(orphan.opened && orphan.newer === "" && JSON.stringify(orphan.lines) === JSON.stringify([LINE]), `${label}: one whose replacement readers can't open sends them to the original`, JSON.stringify(orphan));
       const current = await read("e2e-notice", "A notice about a road");
       ok(current.opened && !current.lines.length, `${label}: a current notice has no such line`, JSON.stringify(current));
       ok(![retired, over, replaced, current].some(x => x.stage), `${label}: a reader has no stage button on a notice`);
@@ -1255,7 +1260,7 @@ try {
     // #215: a moderator makes a retired notice current again, then stops updating it, with the page and the lists following.
     // Real taps on the real endpoint, in a context of its own; it ends archived, as the seed had it, whatever happens.
     {
-      const ctx = await browser.createBrowserContext(), ID = "e2e-notice-retired";
+      const ctx = await browser.createBrowserContext(), ID = "e2e-notice-retired", OLD = "e2e-notice-old";
       try {
         await ctx.setCookie({ name: "th_session", value: "s_e2e_mod", domain: new URL(B).hostname, path: "/" });
         const m = await ctx.newPage();
@@ -1281,11 +1286,32 @@ try {
         at = await page();
         why = why || await listed("nEarlier");
         ok(!why && at.kicker.endsWith("No longer updated") && at.stopped, `${label}: a moderator stops updating a notice, and it moves to Earlier`, why || JSON.stringify(at));
+        // One published ten days ago is current everywhere once reopened, still dated and sorted by when it was published
+        why = await button(OLD, "Make current again") || await tryClick(m, "#stageBtn") || await becomes("Stop updating (moves to Earlier)");
+        await m.evaluate(() => { location.hash = "#notices"; });
+        why = why || await m.waitForSelector(`#nActive [data-article="${OLD}"]`, { timeout: 5000 }).then(() => "", () => "not in the current list");
+        const card = await m.evaluate((id, at) => ({
+          cls: document.querySelector(`#nActive [data-article="${id}"]`)?.className ?? "missing", date: document.querySelector(`#nActive [data-article="${id}"] .ft span`)?.textContent ?? "",
+          want: new Intl.DateTimeFormat("en-CA", { timeZone: "America/Halifax", month: "short", day: "numeric" }).format(new Date(at)), tab: document.getElementById("tabNotices").getAttribute("aria-label"),
+          urgent: [...document.querySelectorAll("#nActive .ncard.urgent[data-article]")].map(c => c.dataset.article),
+        }), OLD, hoursBefore(240));
+        await m.evaluate(() => { location.hash = "#home"; });
+        await m.waitForSelector("#abarMore", { timeout: 5000 }).catch(() => {});
+        await m.evaluate(() => document.querySelector('#abarMore[aria-expanded="false"]')?.click());
+        why = why || await m.waitForSelector(`#abars [data-article="${OLD}"]`, { timeout: 5000 }).then(() => "", () => "not in the alert bar");
+        ok(!why && card.cls === "ncard urgent" && card.date.startsWith(card.want + ",") && card.urgent.at(-1) === OLD && card.tab === "Notices, 3 urgent", `${label}: a notice published over a week ago is current everywhere once made current again, with its own date and place`, why || JSON.stringify(card));
+        // Ones that ended or were replaced can't become current, so they have no button
+        const offered = [];
+        for (const [id, headline] of [["e2e-notice-over", "A notice about a closed trail"], ["e2e-notice-superseded", "A notice that was replaced"]]) {
+          await m.evaluate(x => { location.hash = `#article-${x}`; }, id);
+          if (await heading(m, headline) !== headline || await m.$("#stageBtn")) offered.push(id);
+        }
+        ok(!offered.length, `${label}: a notice that ended or was replaced isn't offered Make current again`, offered.join(", "));
         why = await button("e2e-article", "Move back to Developing") || await button("e2e-developing", "Move to Articles (closes and clears the chat)");
         ok(!why, `${label}: an article's stage button reads as it did`, why);
         await m.close();
       } catch (e) { ok(false, `${label}: the stage button on a notice`, String(e?.message ?? e).split("\n")[0]); } finally {
-        await fetch(`${B}/api/stories/${ID}/stage`, { method: "POST", headers: { cookie: "th_session=s_e2e_mod", origin: B, "content-type": "application/json" }, body: '{"stage":"archived"}' }).catch(() => {});
+        for (const id of [ID, OLD]) await fetch(`${B}/api/stories/${id}/stage`, { method: "POST", headers: { cookie: "th_session=s_e2e_mod", origin: B, "content-type": "application/json" }, body: '{"stage":"archived"}' }).catch(() => {});
         await ctx.close().catch(() => {});
       }
     }

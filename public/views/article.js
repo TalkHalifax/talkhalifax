@@ -1,6 +1,7 @@
 import { $, esc, linkify, fmt, hm, fullDate, ago, S, reported, avatar, applyChatState, wireChat, back, lazy, loadStories, likeButton, SHARE_ICON } from "../app.js";
 import { getJSON, sendReport } from "../api.js";
 import { renderComposer, leaveRoom, connectRoom } from "../chat.js";
+import { noticeType, noticeSeverity } from "./notices.js";
 
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return "the source"; } };
 
@@ -92,6 +93,8 @@ function articleHTML(a) {
   const stage = a.stage === "developing" ? "archived" : "developing"; // where the moderator's button moves it
   const stageLabel = isNotice ? (stage === "archived" ? "Stop updating (moves to Earlier)" : "Make current again")
     : stage === "archived" ? "Move to Articles (closes and clears the chat)" : "Move back to Developing";
+  // A retired notice that ended or was replaced would stay under Earlier, so it isn't offered "Make current again"
+  const canMove = published && (!isNotice || a.stage === "developing" || (stopped && noticeSeverity({ ...a, stage: "developing" }, noticeType(a)) !== "resolved"));
   return `
     <article>
       <div class="kicker${isNotice ? " notice" : ""}">${kicker}</div>
@@ -99,7 +102,7 @@ function articleHTML(a) {
       ${a.dek ? `<p class="dek">${esc(a.dek)}</p>` : ""}
       ${published ? `<div class="by-row">${byline}<div class="by-acts">${isNotice ? "" : likeButton(a)}${shareButton(a)}</div></div>${shareByHand === a.id ? shareLinkHTML(a.id) : ""}` : byline}
       ${showUpdate ? `<div class="updated-banner"><b>Latest update</b> · ${esc(ago(a.lastUpdate))}: ${esc(a.updateNote)}</div>` : ""}
-      ${stopped && !a.supersededBy ? `<div class="updated-banner stopped">We've stopped updating this notice. Check <a href="${esc(a.source)}" target="_blank" rel="noopener">the original</a> for the latest.</div>` : ""}
+      ${stopped && !newer ? `<div class="updated-banner stopped">We've stopped updating this notice. Check <a href="${esc(a.source)}" target="_blank" rel="noopener">the original</a> for the latest.</div>` : ""}
       ${newer ? `<button type="button" class="banner" data-article="${esc(newer.id)}"><b>There's a newer update.</b> <span>${esc(newer.headline)} →</span></button>` : ""}
       ${actions.length ? `<section class="todo"><h2>What to do</h2><ul>${actions.map(p => `<li>${linkify(p)}</li>`).join("")}</ul></section>` : ""}
       ${isNotice ? facts : ""}
@@ -110,7 +113,7 @@ function articleHTML(a) {
       ${!isNotice && facts ? `<section class="key-details"><h2>Key details</h2>${facts}</section>` : ""}
       <div class="source">If anything here differs from <a href="${esc(a.source)}" target="_blank" rel="noopener">the original ${doc} on ${esc(hostOf(a.source))}</a>, the original is right.</div>
       ${a.author ? `<button type="button" class="author-card" data-user="${esc(a.author.id)}" aria-label="${esc(a.author.name)}'s profile">${avatar({ id: a.author.id, name: a.author.name })}<span><b>${esc(a.author.name)}</b><span class="ac-bio">${esc(a.author.bio)}</span><span class="ac-more">See all of ${esc(a.author.name.split(" ")[0])}'s stories →</span></span></button>` : ""}
-      ${mod && published ? `<div class="stage-tools">Moderator: <button type="button" id="stageBtn" data-stage="${stage}">${stageLabel}</button></div>` : ""}
+      ${mod && canMove ? `<div class="stage-tools">Moderator: <button type="button" id="stageBtn" data-stage="${stage}">${stageLabel}</button></div>` : ""}
     </article>`;
 }
 
