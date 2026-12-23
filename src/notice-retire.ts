@@ -8,7 +8,7 @@
 import { readWarnings } from "./alerts";
 import type { Env } from "./env";
 import { type WaterListing, readWaterListing, waterId } from "./halifax-water";
-import { halifaxDate, listedDates } from "./notice-dates";
+import { type ListedDates, addDays, halifaxDate, listedDates } from "./notice-dates";
 import { saysEnded } from "./routes/story-rows";
 import { customersOut, powerSummary, slugify } from "./sources";
 import { LIVE_NOTICE, endLiveNotice, isUrgent } from "./stories";
@@ -43,9 +43,13 @@ const isWater = (s: { id: string; section: string }) => s.id.startsWith("hw-") |
 const PERSON = "(?:person|people|man|men|woman|women|boy|girl|teen\\w*|youth|child|children|senior|hiker|swimmer|boater|fisherman|kayaker)";
 const MISSING_CLEAR = new RegExp([
   `\\bmissing\\b[^.!?]{0,40}\\b${PERSON}\\b`, `\\b${PERSON}\\b[^.!?]{0,40}\\b(?:is|was|been|went|gone|reported|still|remains?) missing\\b`,
-  "\\blast (?:seen|heard from)\\b", "(?:\\bnot|n['’]t) been (?:seen|heard from)\\b", "\\b(?:silver|amber) alert\\b", "\\bvulnerable (?:missing|person)\\b",
+  "(?:\\bnot|n['’]t) been (?:seen|heard from)\\b", "\\b(?:silver|amber) alert\\b", "\\bvulnerable (?:missing|person)\\b",
   "\\bconcern\\w* (?:for|about)\\b[^.!?]{0,60}\\b(?:safety|well[- ]?being|welfare)\\b",
 ].join("|"), "i");
+const LAST_SEEN = /\blast (seen|heard from)\b/i;
+// In a notice about a crime, "last seen leaving in a red vehicle" is a suspect or a victim, unless someone is being looked for
+const CRIME = /\b(shoot\w*|shots?|gun\w*|handguns?|firearms?|weapons?|homicides?|murder\w*|robber\w*|robbed|assault\w*|stabb\w*|thefts?|thie(f|ves)|stolen|burglar\w*|break[- ]?ins?|break and enter|home invasion|carjack\w*|arson|fraud|hit[- ]and[- ]run|charged|charges|arrest\w*)\b/i;
+const LOOKED_FOR = new RegExp(`\\b(?:disappear\\w*|abduct\\w*|kidnap\\w*)\\b|\\b(?:sought|seek\\w*|search\\w*|look(?:ing)? for|find\\w*|locat(?:e|ing))\\b[^!?]{0,80}\\b${PERSON}\\b|\\b${PERSON}\\b[^!?]{0,80}\\b(?:sought|searched for)\\b`, "i");
 const SEEKING = new RegExp([
   "\\b(?:help|assist\\w*|appeal\\w*|public|information|tips)\\b[^!?]{0,80}\\b(?:find|finding|locat(?:e|ing)|search(?:ing)? for)\\b",
   `\\b(?:look|search)(?:ing|es|s)? for\\b[^!?]{0,80}(?:\\b${PERSON}\\b|,\\s*(?:aged?\\s+)?\\d{1,3}\\b|\\b\\d{1,3}[- ]year[- ]old\\b)`, "\\bwhereabouts\\b",
@@ -60,7 +64,9 @@ const sentences = (s: string) => s.split(/(?<=[.!?])\s+(?=[A-Z])/);
 export function isMissingPerson(s: { id: string; section: string; headline: string; dek: string; body: string }): boolean {
   if (LIVE_NOTICE.test(s.id)) return false;
   const top = `${s.headline}. ${s.dek}`, all = `${top} ${strings(s.body).join(" ")}`;
-  if (/\bmissing\b/i.test(top) || MISSING_CLEAR.test(all)) return true;
+  if (/\bmissing\b/i.test(top) || LAST_SEEN.test(top) || MISSING_CLEAR.test(all)) return true;
+  const crimeOnly = isPolice(s) && CRIME.test(top) && (WANTED.test(top) || !LOOKED_FOR.test(top));
+  if (LAST_SEEN.test(all) && !crimeOnly) return true;
   // Outside police notices, "missing" or "help locating" deep in the text is about a sidewalk or a shut-off valve
   if (isPolice(s) && /\bmissing\b/i.test(all)) return true;
   if (WANTED.test(top)) return false;
@@ -117,19 +123,25 @@ export function decide(n: NoticeRow, now: number, sources: Sources): Decision {
     return now - (Number.isNaN(touched) ? since : touched) >= RETIRE_RULES.ENDED_MS ? retire(n.superseded_by ? "replaced" : "says it ended") : keep("ended less than a day ago");
   if (live) return keep("weather and outages follow their source");
   if (missing) return keep("a missing person");
+  // Before emergencies: a police release often mentions a fire or an evacuation that was over when it was written
+  if (isPolice(n)) return now - since >= RETIRE_RULES.QUIET_MS ? retire("police, 14 days quiet") : keep("police, under 14 days");
   if (emergency) return keep("an emergency");
   if (n.id.startsWith("hw-")) return decideWater(n, now, since, sources);
-  if (isPolice(n)) return now - since >= RETIRE_RULES.QUIET_MS ? retire("police, 14 days quiet") : keep("police, under 14 days");
   return decideByDates(n, now, since) ?? (now - since >= RETIRE_RULES.QUIET_MS ? retire("no date to go by, 14 days quiet") : keep("no date to go by, under 14 days"));
+}
+
+/** The notice's own dates: its scheduled end if it has one, or what its words say. `since` stands in for an unreadable publish time. */
+function datesOf(n: NoticeRow, since: number): ListedDates {
+  const end = latest(n.ends_at), given = latest(n.published_at);
+  if (!Number.isNaN(end)) return { says: "end", day: halifaxDate(end) };
+  const facts = list(n.facts).filter((f): f is { k: string; v: string } => !!f && typeof f === "object").map(f => `${f.k}: ${f.v}`);
+  return listedDates([n.headline, n.dek, ...facts, ...strings(n.body), ...strings(n.actions)], Number.isNaN(given) ? since : given);
 }
 
 /** By the notice's own dates, or null when it has none that say anything about now. */
 function decideByDates(n: NoticeRow, now: number, since: number): Decision | null {
-  const facts = list(n.facts).filter((f): f is { k: string; v: string } => !!f && typeof f === "object").map(f => `${f.k}: ${f.v}`);
   if (Number.isNaN(since)) return keep("its times can't be read");
-  const end = latest(n.ends_at), given = latest(n.published_at);
-  const dates = Number.isNaN(end) ? listedDates([n.headline, n.dek, ...facts, ...strings(n.body), ...strings(n.actions)], Number.isNaN(given) ? since : given)
-    : { says: "end" as const, day: halifaxDate(end) };
+  const dates = datesOf(n, since);
   if (dates.says === "no end") return keep("no end date");
   if (dates.says === "nothing") return null;
   if (halifaxDate(now) <= dates.day) return keep(`dated to ${dates.day}`);
@@ -143,7 +155,11 @@ function decideWater(n: NoticeRow, now: number, since: number, { water }: Source
   const changed = water.changedAt.get(n.id), handled = latest(n.last_newsroom_update, n.last_checkin_at);
   if (changed && !(Date.parse(changed) <= (Number.isNaN(handled) ? since : handled))) return keep("Halifax Water changed it since we last looked");
   if (!(now - latest(n.published_at, n.last_newsroom_update, n.developing_since, changed) >= RETIRE_RULES.WATER_QUIET_MS)) return keep("under 3 days quiet");
-  return decideByDates(n, now, since) ?? retire("Halifax Water, 3 days quiet");
+  // Most repairs give only a start, or say there's no estimate, and Halifax Water rarely posts when they're done. So only a
+  // date still ahead holds one up: an end until it has passed, a start until 3 full days after it
+  const dates = datesOf(n, since);
+  const until = dates.says === "end" ? dates.day : dates.says === "no end" && dates.last ? addDays(dates.last.day, dates.last.start ? RETIRE_RULES.WATER_QUIET_MS / DAY : 0) : "";
+  return halifaxDate(now) <= until ? keep(`dated, held to ${until}`) : retire("Halifax Water, 3 days quiet");
 }
 
 // ---------- weather and outages ----------

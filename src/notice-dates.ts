@@ -9,7 +9,7 @@ const halifax = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Halifax" }
 export const halifaxDate = (t = Date.now()) => halifax.format(new Date(t));
 
 const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
-const addDays = (day: string, n: number) => dayOf(Date.parse(day) + n * DAY);
+export const addDays =(day: string, n: number) => dayOf(Date.parse(day) + n * DAY);
 /** A real day, or null for the likes of Feb. 30. Month is 1 to 12. */
 function realDay(year: number, month: number, date: number): string | null {
   const s = `${year}-${String(month).padStart(2, "0")}-${String(date).padStart(2, "0")}`, t = Date.parse(s);
@@ -17,8 +17,9 @@ function realDay(year: number, month: number, date: number): string | null {
 }
 const lastOfMonth = (year: number, month: number) => dayOf(Date.UTC(year, month, 0));
 
-/** What the words say: the last day listed, no end in sight (only a start, or "until further notice"), or no date at all. */
-export type ListedDates = { says: "end"; day: string } | { says: "no end" } | { says: "nothing" };
+/** What the words say: the last day listed, no end in sight (only a start, or "until further notice"), or no date at all.
+ *  With no end in sight, `last` is still the latest day listed, if there is one, and whether it's when something starts. */
+export type ListedDates = { says: "end"; day: string } | { says: "no end"; last?: { day: string; start: boolean } } | { says: "nothing" };
 
 const MONTH = "(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b";
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -146,16 +147,16 @@ function mentionsIn(text: string, published: number): Mention[] {
 /** The last day any of the texts lists. `published` is when the notice's source was published, in ms. */
 export function listedDates(texts: string[], published: number): ListedDates {
   const parts = texts.map(tidy);
-  if (parts.some(t => NO_END.test(t))) return { says: "no end" };
+  const openEnded = parts.some(t => NO_END.test(t));
   const all = parts.flatMap(t => mentionsIn(t, published)).filter(m => m.role !== "aside");
-  if (!all.length) return { says: "nothing" };
+  if (!all.length) return openEnded ? { says: "no end" } : { says: "nothing" };
   let day = all.reduce((d, m) => (m.day > d ? m.day : d), "");
   const last = all.filter(m => m.day === day);
   const until = parts.map(t => t.match(UNTIL_WEEKDAY)?.[1]).filter(w => w !== undefined).map(w => nextWeekday(day, w, true)).sort().pop();
   // A date given as a start stays one, even if it's also listed plainly, until something says it's the end
-  if (!until && last.some(m => m.role === "start") && !last.some(m => m.role === "end")) return { says: "no end" };
+  if (!until && last.some(m => m.role === "start") && !last.some(m => m.role === "end")) return { says: "no end", last: { day, start: true } };
   if (until) day = until;
   // "9 p.m. to 5 a.m." runs into the morning after the last date
   else if (!last.some(m => m.exact) && parts.some(t => OVERNIGHT.test(t))) day = addDays(day, 1);
-  return { says: "end", day };
+  return openEnded ? { says: "no end", last: { day, start: false } } : { says: "end", day };
 }

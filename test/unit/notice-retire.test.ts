@@ -82,13 +82,18 @@ describe("the last date a notice lists", () => {
     "Starting Dec. 9, the lane will be closed for three days", "Repairs start Dec. 9 at 8 a.m. and should take about a week",
     "Closed Dec. 10 until further notice", "Closed indefinitely as of Dec. 1", "Closed Dec. 1. The city gives no end date.", "Closed from Dec. 1 until spring",
     "Closed Nov. 28 to 31", // an end we can't read
-  ])("claims no end: %s", text => expect(read(text)).toEqual({ says: "no end" }));
+  ])("claims no end: %s", text => expect(read(text).says).toBe("no end"));
+  it("still gives the latest day listed when there's no end, and whether it's a start", () => {
+    expect(read("Repairs start Dec. 9")).toEqual({ says: "no end", last: { day: "2026-12-09", start: true } });
+    expect(read("Closed Dec. 9 and 10, then until further notice")).toEqual({ says: "no end", last: { day: "2026-12-10", start: false } });
+    expect(read("Closed until further notice")).toEqual({ says: "no end" });
+  });
   it.each(["Closed Monday to Friday", "Crews may 5 times a day close a lane", "Feb. 30", "Posted Nov. 24", "Route 16, 9 a.m. to 4 p.m.", "Expect delays", ""])(
     "finds none: %s", text => expect(read(text)).toEqual({ says: "nothing" }));
   it("takes the latest of everything listed, and a start that's also listed plainly stays a start", () => {
     const at = T("2026-11-24T15:00:00Z");
     expect(listedDates(["Closed Dec. 3", "Dates: Dec. 1 to 5", "Meeting Dec. 2"], at)).toEqual({ says: "end", day: "2026-12-05" });
-    expect(listedDates(["Construction starts Nov. 30", "When: Nov. 30"], at)).toEqual({ says: "no end" });
+    expect(listedDates(["Construction starts Nov. 30", "When: Nov. 30"], at).says).toBe("no end");
     expect(listedDates(["Construction starts Nov. 30", "End date: Jan. 8"], at)).toEqual({ says: "end", day: "2027-01-08" });
   });
   it("works out the year across December and January", () => {
@@ -127,6 +132,16 @@ describe("knowing a missing person", () => {
   it("reads the body too", () => {
     expect(isMissingPerson(police("Police ask for help in Sackville", ["Tom Ferrier, 71, was last seen on Main Street."]))).toBe(true);
     expect(isMissingPerson(police("Update from RCMP", ["Officers ask for the public's help locating Ann Marsh."]))).toBe(true);
+  });
+  it("doesn't take a crime's \"last seen\" in the body for a missing person, unless the top says someone is looked for", () => {
+    const body = ["Officers learned a man had been shot and was last seen leaving in a red vehicle."];
+    for (const h of ["Police investigate shooting on Tamsin Lane", "Homicide on Alder Crescent", "Robbery at a Dartmouth store", "Man assaulted on Tamsin Lane", "Suspect sought after theft", "Police investigate weapons incident"])
+      expect(isMissingPerson(police(h, body)), h).toBe(false);
+    for (const h of ["Police ask for help on Tamsin Lane", "Police seek woman after shooting on Tamsin Lane", "Boy abducted, man charged", "Man last seen after shooting on Tamsin Lane", "Missing man's friend charged with assault"])
+      expect(isMissingPerson(police(h, body)), h).toBe(true);
+    // The body can still say it outright
+    expect(isMissingPerson(police("Police investigate shooting on Tamsin Lane", ["Orla Fenwick, 33, has been missing since Tuesday."]))).toBe(true);
+    expect(isMissingPerson({ ...police("Police investigate shooting"), dek: "Orla Fenwick was last seen Tuesday." })).toBe(true);
   });
   it("isn't fooled by ordinary police work or a word deep in a city notice", () => {
     expect(isMissingPerson(police("Man charged after robbery on Robie Street", ["Anyone with information that could help find the driver is asked to call."]))).toBe(false);
@@ -233,7 +248,20 @@ describe("4. Halifax Water", () => {
   });
   it("wait for a scheduled date to pass as well", () => {
     turnsAt({ ...n, published_at: "2026-12-18T15:00:00Z", developing_since: null, last_newsroom_update: null, headline: "Water shut off Dec. 21 to 24" }, midnight("2026-12-25"));
-    expect(retires({ ...n, headline: "Repairs start Dec. 7" }, YEARS)).toBe(false);
+  });
+  it("aren't kept by a start or by having no end, once 3 quiet days have passed", () => {
+    for (const headline of ["Water shut off near 12 Tamsin Lane from 8:30 a.m. Friday, Nov. 27", "Emergency water main repair near 40 Alder Crescent; no restoration estimate", "Water shut off on Alder Crescent until further notice", "Lane closed Nov. 27 until further notice"])
+      turnsAt({ ...n, headline }, three);
+  });
+  it("wait out a date still ahead: a start and 3 full days after it, or an end even when it's open-ended", () => {
+    turnsAt({ ...n, headline: "Water shut off on Tamsin Lane from 8:30 a.m. Monday, Dec. 7" }, midnight("2026-12-11"));
+    turnsAt({ ...n, headline: "Lane closed Dec. 7 to 9, then one lane until further notice" }, midnight("2026-12-10"));
+  });
+  it("keep their advisories, whatever they say about dates", () => {
+    expect(retires({ ...n, headline: "Boil Water Advisory for Tamsin Lane from Nov. 27 until further notice" }, YEARS)).toBe(false);
+  });
+  it("don't change city roadwork, which a start alone keeps", () => {
+    expect(retires(row({ headline: "Alder Crescent closed from 8:30 a.m. Friday, Nov. 27" }), YEARS)).toBe(false);
   });
   it("stay when they changed it after we last looked", () => {
     expect(retires(n, YEARS, listed("2026-12-01T15:00:01Z"))).toBe(false);
@@ -253,6 +281,22 @@ describe("5. police and RCMP", () => {
       turnsAt({ ...n, last_newsroom_update: "2026-12-03T15:00:00Z" }, T("2026-12-17T15:00:00Z"));
       turnsAt({ ...n, developing_since: "2026-12-04T15:00:00Z" }, T("2026-12-18T15:00:00Z"));
     }
+  });
+});
+
+describe("5. police notices that mention an emergency", () => {
+  const n = row({ section: "Police", headline: "Police investigate weapons incident on Tamsin Lane; loaded handgun seized", dek: "The man is no longer in the apartment building after it was evacuated Tuesday night." });
+  it("retire after 14 quiet days all the same, while a city notice about one never does", () => {
+    turnsAt(n, T("2026-12-15T15:00:00Z"));
+    turnsAt({ ...n, headline: "Police investigate suspicious fire on Alder Crescent" }, T("2026-12-15T15:00:00Z"));
+    expect(retires({ ...n, section: "City Hall" }, YEARS)).toBe(false);
+  });
+  it("retire a day after they say they're over, but not because an evacuation was completed", () => {
+    turnsAt({ ...n, status_label: "Final update" }, T("2026-12-02T15:00:00Z"));
+    turnsAt({ ...n, status_label: "Evacuation completed" }, T("2026-12-15T15:00:00Z"));
+  });
+  it("stay when they're also about a missing person", () => {
+    expect(retires({ ...n, headline: "Police search for missing man after fire on Alder Crescent" }, YEARS)).toBe(false);
   });
 });
 
