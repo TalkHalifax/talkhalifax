@@ -96,7 +96,11 @@ for Halifax, and Nova Scotia Power's outage totals for the province, each with a
   `openNotices`, was closed and is in effect again (outages climbing back to 2,000 the same day, or a warning listed
   again with the same issue date). `get_story` it. Unless it has a `superseded_by`, call `update_story` with the item's
   current facts, `statusLabel` "Ongoing" and a `note`, plus `reopen: true` if its stage is `archived`. It goes to the
-  editor.
+  editor: `record_checkin` with the pending id ("Sent to the editor on Telegram (u12)").
+  If its `checkin_note` already names a `u<n>`, first call `await_review` with that id and `wait` 0. Propose again only
+  if the decision is "approved", if it's "expired" because the site closed the notice, or if it's "discarded" and
+  `last_checkin_at` is over 3 hours old (it went away and came back). Otherwise change nothing, and `record_checkin`
+  "unchanged" with the same `u<n>` in the notes, every run while `conditions` lists it.
 - A change to one of these notices that only moves numbers, times and dates (new counts and a new "updated" time, in
   the same wording) publishes at once without the editor's tap (`update_story` returns `autoApplied`), and the editor
   is told afterwards. Keep the wording the same so it qualifies; a new status or new wording waits for approval.
@@ -172,9 +176,19 @@ All kinds:
   - Set `statusLabel` to "Upcoming" only when the work hasn't started and you've set both times, since nothing else
     moves that label on. If the source later changes the dates or says the
     work is done, update the notice as usual.
+  **Ending labels** close a notice, so use one only when the source says all of it is over, with nothing added:
+  - Most notices: "Lifted", "Reopened", "Restored", "Completed", "Cancelled", "Ended", "Resolved" or "Final update".
+  - Boil-water and water-quality advisories, fires, evacuations and other emergencies: only "Lifted", "Cancelled",
+    "Ended", "Resolved" or "Final update". Water back on or a road reopened doesn't end the danger.
+  - Missing people: only "Located", once everyone the notice is about has been found.
+  - Only partly over (one lane open, an advisory lifted for some streets, one of two people found): use "Update", and say
+    which part in `dek` or `body`.
   If an existing notice on the site is about the same incident and is older, publish the NEW notice normally, then
   mark the OLD one with `update_story` (changes `{"supersededBy": "<new id>"}`, note "Replaced by a newer update").
   Not for weather and outage notices: the site does it.
+  Set `supersededBy` only when `get_story` shows the new notice's stage is `developing` or `archived`, so readers can open
+  it. While it's a `draft`, name its id in the old notice's `record_checkin` notes, and set `supersededBy` at a later
+  check-in once it's published. If it was discarded, don't.
 - `skip`: `headline` is the release title; add `reason` (short, lower-case friendly, e.g. "Event already over").
 
 `article` also has:
@@ -242,9 +256,13 @@ order to do them, with missing-person notices unchecked for 24 hours first:
   - It's the same person only if the newer release refers to the earlier one, or gives the same full name and age.
   - The source page says they were found: `update_story` in this run with `statusLabel` "Located", the facts that changed
     and a `note`.
-  - A newer release about the same person says they were found: publish it as a notice (`review: true`), then make one
-    `update_story` on the old notice with `statusLabel` "Located" and `supersededBy` the new id. If they're still
-    missing, set only `supersededBy`.
+  - A newer release about the same person: publish it as a notice (`review: true`), so it starts as a draft. If it says
+    they were found, `update_story` the old notice in this run with `statusLabel` "Located" and a `note`, without
+    `supersededBy`. If they're still missing, leave the old notice as it is. Either way, name the new id in the old
+    notice's `record_checkin` notes.
+  - At a later check-in, once the new notice is published and no update to the old one is waiting, set `supersededBy` on
+    the old one. If the new notice is already published when you first link them, send the label and `supersededBy` in one
+    `update_story`.
   - Say how they were found only in the source's words. Never add "safe".
   - You can't tell if it's the same person: don't link the two or change the old notice. Name both ids in its
     `record_checkin` notes, and tell the editor with `notify_editor` (agent "cloud-routine"), one note per run. If the

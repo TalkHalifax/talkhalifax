@@ -30,7 +30,7 @@ Live at https://talkhalifax.ca (`talkhalifax.com` and `.org` redirect there). Th
 | Auth | `src/auth.ts` | Password and Google sign-in, sessions (HttpOnly cookie; D1 stores only the SHA-256 of the session id, and raw ids from before #122 are rewritten on next use until #123 removes that), Turnstile, reset links, rate limits. Dev sign-in works only on localhost, and only when `.dev.vars` sets `DEV_LOGIN=1` |
 | Halifax Water | `src/halifax-water.ts` | Reads its listing pages (it has no feed), sets how soon each is worked (on the site, only a boil-water advisory pins to Home), and strips the site-wide banner from its pages |
 | Stories | `src/stories.ts` | Saving stories and versions, Developing → Articles, comments, approvals |
-| Old notices | `src/notice-retire.ts`, `src/notice-dates.ts` | The cron job `notices` (#215): retires old notices, and ends or replaces weather and outage notices, by the rules under [Content model](#content-model). `notice-dates.ts` finds the last date a notice's own words give. If a source can't be read, nothing is retired or ended on its word |
+| Old notices | `src/notice-retire.ts`, `src/notice-dates.ts`, `src/notice-words.ts` | The cron job `notices` (#215): retires old notices, and ends or replaces weather and outage notices, by the rules under [Content model](#content-model). `notice-dates.ts` finds when a notice's own words say it ends, and `notice-words.ts` decides whether they say it's over or warn of danger. If a source can't be read, nothing is retired or ended on its word |
 | Share links and cards | `src/routes/share.ts`, `src/routes/share-card.ts` (with `share-card-logo.ts` and `share-card-widths.ts`) | `/s/<id>` and `/og/<id>-v<version>.png` (#142), below. Cards are drawn with resvg in WebAssembly and three bundled fonts (licences in `THIRD-PARTY-NOTICES.md`), started on the first card, never at Worker startup |
 | Chat rooms | `src/room.ts` | One Durable Object per story: history, presence, typing, screening, bans, removals |
 | Screening | `src/screen.ts` | Rules (slurs, phone numbers, emails, new-account links), then Llama Guard with a 3 s limit. Past the limit, or when the model can't be reached, the message posts on the rules alone |
@@ -75,12 +75,20 @@ was fixed.
 
 | Notice | Retires |
 |---|---|
-| Ended by its label, or replaced | A day after its last update |
-| Road work, closures, events and other city notices | The day after the last date it lists. With no usable date, after 14 days with no update. One with only a start, or no end date, stays up |
-| Halifax Water repairs | After 3 days with nothing new from us or them, unless a date it lists is still ahead (or, for a start date, under 3 days past) |
-| Police and RCMP | 14 days after its last update |
-| Missing people; boil-water, water-quality and other emergencies (outside police notices) | Never by age |
+| Over by its own words, or replaced | A day after its last update |
+| Missing people, police notices included | Never by age |
+| Other police and RCMP notices, even about a fire or an evacuation | 14 days after its last update |
+| Boil-water, water-quality, fire, evacuation and other emergencies, from anyone but police | Never by age |
+| Halifax Water repairs | After 3 days with nothing new from us or them, even with no end date given. A listed date still ahead holds it until that day has passed, or until 3 days after it for a start date |
+| Road work, closures, events and other notices that give an end | The day after it: `endsAt` if set, or else the last date in the text, or a start plus a firm length ("for two weeks") |
+| The same, open-ended | Never by age: only a start, "until further notice", no end date or estimate, a loose length ("about two weeks"), "until repairs are complete" with no clear end date, or a sudden closure (a washout, a crash) dated only by when it happened |
+| The same, with no date, or only dates already past at its last update | After 14 days with no update |
 | Weather and outages | By their source, below |
+
+"Over by its own words" means a label that is a known plain phrase from end to end (`src/notice-words.ts`), such as
+"Lifted", "Road reopened" or "Final update". "One lane reopened" doesn't count. An emergency needs its order or advisory
+lifted, cancelled, resolved, ended or over, or "Final update". A missing-person notice needs "Located", "Found", "Resolved"
+or "Final update", or a headline that plainly says the person was located.
 
 An update waiting for the editor for less than 7 days keeps its notice up. Weather and outage notices close without
 approval, with one Telegram note per run:
