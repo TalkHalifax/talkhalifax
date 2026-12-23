@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../../src/env";
 import worker from "../../src/index";
 import { mcp } from "../../src/mcp";
-import { halifaxDate, listedDates } from "../../src/notice-dates";
+import { halifaxDate, lastListed, listedDates } from "../../src/notice-dates";
 import { type NoticeRow, RETIRE_RULES, type Sources, decide, isEmergency, isLive, isMissingPerson, liveType, retireNotices, secondRead, summary } from "../../src/notice-retire";
 import { CRON_JOBS } from "../../src/routes/cron-jobs";
 import { RETIRED_LABEL, labelNow, saysEnded } from "../../src/routes/story-rows";
@@ -79,14 +79,15 @@ describe("the last date a notice lists", () => {
   it.each([
     "Construction starts the week of Nov. 30", "Work begins on Robie Street on Monday, Nov. 30", "On Monday, Nov. 30, construction will begin on Robie Street",
     "Closed from Nov. 30", "Effective Dec. 1, the lane is closed", "Dec. 1 onward", "The bridge closes Dec. 1",
-    "Starting Dec. 9, the lane will be closed for three days", "Repairs start Dec. 9 at 8 a.m. and should take about a week",
+    "Starting Dec. 9, the lane will be closed for about three days","Repairs start Dec. 9 at 8 a.m. and should take about a week",
     "Closed Dec. 10 until further notice", "Closed indefinitely as of Dec. 1", "Closed Dec. 1. The city gives no end date.", "Closed from Dec. 1 until spring",
     "Closed Nov. 28 to 31", // an end we can't read
   ])("claims no end: %s", text => expect(read(text).says).toBe("no end"));
-  it("still gives the latest day listed when there's no end, and whether it's a start", () => {
-    expect(read("Repairs start Dec. 9")).toEqual({ says: "no end", last: { day: "2026-12-09", start: true } });
-    expect(read("Closed Dec. 9 and 10, then until further notice")).toEqual({ says: "no end", last: { day: "2026-12-10", start: false } });
-    expect(read("Closed until further notice")).toEqual({ says: "no end" });
+  it("can still give the latest day listed when there's no end, and whether it's a start", () => {
+    const last = (text: string) => lastListed([text], T("2026-11-24T15:00:00Z"));
+    expect(last("Repairs start Dec. 9")).toEqual({ day: "2026-12-09", start: true });
+    expect(last("Closed Dec. 9 and 10, then until further notice")).toEqual({ day: "2026-12-10", start: false });
+    expect(last("Closed until further notice")).toBeNull();
   });
   it.each(["Closed Monday to Friday", "Crews may 5 times a day close a lane", "Feb. 30", "Posted Nov. 24", "Route 16, 9 a.m. to 4 p.m.", "Expect delays", ""])(
     "finds none: %s", text => expect(read(text)).toEqual({ says: "nothing" }));
@@ -126,8 +127,8 @@ describe("knowing a missing person", () => {
     "Public's assistance sought in locating Dana Whitcomb", "Missing police-issued portable radio",
   ])("%s", h => {
     expect(isMissingPerson(police(h))).toBe(true);
-    // Whatever the section is
-    if (!h.includes("radio")) expect(isMissingPerson(police(h, [], "City Hall"))).toBe(true);
+    // Whatever the section is, but for a bare name nothing else explains
+    if (!/radio|Whitcomb/.test(h)) expect(isMissingPerson(police(h, [], "City Hall"))).toBe(true);
   });
   it("reads the body too", () => {
     expect(isMissingPerson(police("Police ask for help in Sackville", ["Tom Ferrier, 71, was last seen on Main Street."]))).toBe(true);
@@ -702,6 +703,189 @@ describe("13 and 14. the check-in queue", () => {
   it("desk_status counts every overdue check-in, past 50", async () => {
     for (let i = 0; i < 60; i++) await store(`road-${i}`);
     expect((await tool("desk_status", {})).checkinsOverdue).toBe(60);
+  });
+});
+
+// ---------- found in review: something dangerous read as ordinary, or a part read as the whole ----------
+
+describe("danger said anywhere in a notice, or with hyphens", () => {
+  const water = (over: Partial<NoticeRow> = {}) => row({ id: "hw-tamsin", section: "Halifax Water", headline: "Advisory for Tamsin Lane", ...over });
+  const live = (n: NoticeRow) => isLive({ ...n, kind: "notice" } as Parameters<typeof isLive>[0]);
+  it.each<[string, Partial<NoticeRow>]>([
+    ["actions", { actions: '["Boil water for one minute before drinking it."]' }], ["body", { body: '["A boil-water advisory is in effect."]' }],
+    ["facts", { facts: '[{"k":"Advice","v":"Do not consume the water"}]' }], ["dek", { dek: "Bring water to a rolling boil." }],
+    ["a hyphen", { headline: "Water-quality advisory for Bedford" }], ["more hyphens", { headline: "Do-not-consume order for Bedford" }], ["do-not-use", { headline: "Do-not-use order for Bedford" }],
+    ["one area clear, another not", { body: '["No boil-water advisory is in effect for Dartmouth, but one is in effect for Bedford."]' }],
+    ["a reminder", { actions: '["Do not forget to boil water."]' }],
+  ])("%s: never retires by age, and is due hourly", (_, over) => {
+    expect(retires(water(over), YEARS)).toBe(false);
+    expect(live(water(over))).toBe(true);
+  });
+  it.each(["No boil-water advisory is in effect.", "This is not a boil-water advisory.", "Water quality is not affected.", "You do not need to boil water.", "The work will not affect water quality.", "A boil-water advisory is not required.", "Keep some bottled water on hand during the shut-off."])(
+    "isn't alarmed by: %s", text => {
+      const n = water({ headline: "Valve repair on Tamsin Lane", body: JSON.stringify([text]) });
+      expect(retires(n, YEARS)).toBe(true);
+      expect(live(n)).toBe(false);
+    });
+  it("covers a city notice too", () => {
+    for (const over of [{ actions: '["Boil water for one minute."]' }, { body: '["Residents were told to shelter-in-place."]' }, { headline: "Gas leak on Tamsin Lane, closed Dec. 3" }, { headline: "Closed Dec. 3", dek: "A house fire is burning on Tamsin Lane." }])
+      expect(retires(row({ headline: "Tamsin Lane closed Dec. 3", ...over }), YEARS), JSON.stringify(over)).toBe(false);
+  });
+  it("an advisory stays live when only the water is back", () => {
+    for (const status_label of ["Water restored", "Completed", "Service restored"]) expect(live(water({ headline: "Boil Water Advisory", status_label })), status_label).toBe(true);
+    expect(live(water({ headline: "Boil Water Advisory", status_label: "Advisory lifted" }))).toBe(false);
+  });
+});
+
+describe("a part isn't the whole", () => {
+  const person = row({ section: "RCMP", headline: "RCMP search for missing kayaker" }), boil = row({ headline: "Boil water advisory for Tamsin Lane" });
+  it("keeps a missing person's notice when something or someone else was located", () => {
+    for (const headline of ["One of two missing boaters located", "Missing kayaker's kayak located", "Second missing man located", "Missing man located, woman still missing", "Missing hiker's phone found", "Missing man last located in Truro", "Final update: search for missing man suspended"])
+      expect(retires({ ...person, headline }, YEARS), headline).toBe(false);
+    for (const status_label of ["Vehicle located", "One located", "Kayak found", "Not found", "Man located, boy still missing", "Ended", "Search resolved for tonight"]) expect(retires({ ...person, status_label }, YEARS), status_label).toBe(false);
+    expect(retires({ ...person, headline: "Man and boy missing near Tamsin Lake", status_label: "Man located" }, YEARS)).toBe(false);
+  });
+  it("still knows a person was located", () => {
+    for (const headline of ["Missing Dartmouth man located", "Missing 15-year-old girl found safe", "Police locate missing woman", "UPDATE: Missing kayaker has been located"]) expect(retires({ ...person, headline }, YEARS), headline).toBe(true);
+    for (const status_label of ["Located", "Found", "Located safe", "Found safe and well", "Woman located", "Both located", "Resolved", "Final update", "Located Dec. 3"]) expect(retires({ ...person, status_label }, YEARS), status_label).toBe(true);
+  });
+  it("keeps an emergency through anything but its own end", () => {
+    for (const status_label of ["Leak located", "Source located", "Located", "One lane reopened", "Road reopened", "Evacuation order lifted for some", "Lifted for Bedford", "Detour ended", "Parking ban lifted", "Partly over", "Evacuation completed"])
+      expect(retires({ ...boil, status_label }, YEARS), status_label).toBe(false);
+    for (const status_label of ["Lifted", "Final update", "Boil-water advisory lifted", "Advisory lifted Dec. 3", "Evacuation order lifted", "Ended", "Cancelled"]) expect(retires({ ...boil, status_label }, YEARS), status_label).toBe(true);
+  });
+  it("never shows a partial label as the ending of a retired notice", () => {
+    for (const l of ["One lane reopened", "Vehicle located", "Leak located", "Evacuation order lifted for some", "Power restored to some", "Phase 1 completed", "Reopened to one lane"]) {
+      expect(saysEnded(l), l).toBe(false);
+      expect(labelNow(l, null, null, NOW, true), l).toBe(RETIRED_LABEL);
+    }
+    for (const l of ["Road reopened", "Power restored", "Parking ban lifted", "Completed early", "Work completed", "Final update: advisory lifted"]) expect(labelNow(l, null, null, NOW, true), l).toBe(l);
+  });
+});
+
+describe("a closure with no end in its words", () => {
+  const closed = (headline: string, body = "") => row({ headline, body: JSON.stringify(body ? [body] : []) });
+  it.each([
+    ["Closed Dec. 3 until repairs are complete"], ["Closed Dec. 3 until the road can be repaired"], ["Closed Dec. 3 until crews say it's safe"], ["Closed Dec. 3 until the work is finished"],
+    ["Highway 7 closed Dec. 3 after a washout.", "There's no estimate for reopening."], ["Highway 7 closed Dec. 3 after a washout"], ["Tamsin Lane closed Dec. 3", "There is no word on when it will reopen."],
+    ["Tamsin Lane closed Dec. 3", "The city has no timeline."], ["Tamsin Lane closed Dec. 3", "It isn't known when the lane will reopen."], ["Tamsin Lane closed Dec. 3", "A reopening date has not been set."],
+    ["Tamsin Lane closed Dec. 3", "Repairs are expected to take several weeks."], ["Tamsin Lane closed Dec. 3", "Work is expected to last about a month."], ["Tamsin Lane closed Dec. 3 for several days"],
+    ["Tamsin Lane closed until at least Dec. 9"], ["One lane of Tamsin Lane reopens Dec. 9"], ["Tamsin Lane closed for the rest of the winter", "It closed Dec. 3."], ["Paving planned for Dec. 3", "The work has been postponed."],
+  ])("stays: %s %s", (headline, body = "") => expect(retires(closed(headline, body), YEARS)).toBe(false));
+  it("adds a duration it can read to the date", () => {
+    turnsAt(closed("Closed Dec. 9 for two weeks"), midnight("2026-12-24"));
+    turnsAt(closed("Closed starting Dec. 9 for 3 days"), midnight("2026-12-13"));
+    turnsAt(closed("Three-day closure of Tamsin Lane, Dec. 9"), midnight("2026-12-13"));
+    turnsAt(closed("Tamsin Lane closed for six weeks"), T("2027-01-13T04:00:00Z")); // from the day it was published
+  });
+  it("doesn't take the next update for the end", () => {
+    const n = closed("The road is closed. The next update is expected Dec. 10.");
+    turnsAt(n, T("2026-12-15T15:00:00Z"));
+  });
+  it("still goes by an end that's given", () => {
+    turnsAt(closed("Closed Dec. 3 until repairs are complete, expected Dec. 9"), midnight("2026-12-10"));
+  });
+  it("doesn't hold up a water repair", () => {
+    for (const h of ["Water off Dec. 1 until repairs are complete", "Repair on Tamsin Lane, expected to take two weeks", "Water off for two weeks"]) turnsAt(row({ id: "hw-t", section: "Halifax Water", headline: h, published_at: "2026-12-02T15:00:00Z" }), T("2026-12-05T15:00:00Z"));
+  });
+});
+
+describe("more of the same kind, found by going back over the rules", () => {
+  const kept = (over: Partial<NoticeRow>) => expect(retires(row(over), YEARS), JSON.stringify(over)).toBe(false);
+  it("a headline about one person doesn't end it while the text says another is missing", () => {
+    kept({ section: "RCMP", headline: "Missing Truro man located", dek: "A second hiker is still missing." });
+    kept({ section: "RCMP", headline: "Missing Truro man located", body: '["Crews are still searching for his daughter."]' });
+  });
+  it("an end that may be later isn't an end, nor is one that's denied", () => {
+    for (const headline of ["Closed until Dec. 9 at the earliest", "Closed Dec. 3 to 9, or longer", "Tamsin Lane will not reopen Dec. 9 as planned", "Repairs won't be finished by Dec. 9"]) kept({ headline });
+  });
+  it("other ways of saying the water isn't safe", () => {
+    for (const text of ["Don't drink the tap water.", "Avoid drinking the water.", "Use bottled water until further notice.", "The water is unsafe to drink.", "You are no longer able to use the tap; boil all water."])
+      kept({ id: "hw-t", section: "Halifax Water", headline: "Repair on Tamsin Lane", actions: JSON.stringify([text]) });
+  });
+  it("a number of customers isn't an ending, and a boil order's end is", () => {
+    for (const l of ["Over 100 customers out", "Restored to most", "To be lifted Friday", "Will be over soon"]) expect(saysEnded(l), l).toBe(false);
+    turnsAt(row({ headline: "Boil order for Tamsin Lane", status_label: "Boil order lifted" }), T("2026-12-02T15:00:00Z"));
+  });
+});
+
+describe("a public notice isn't a search for someone", () => {
+  it("outside police notices, someone has to be named by a person word or an age", () => {
+    const city = (headline: string, dek = "") => isMissingPerson({ id: "n", section: "City Hall", headline, dek, body: "[]" });
+    expect(city("Public information session on Robie Street", "Residents can find out more Dec. 9, 10 a.m. to noon.")).toBe(false);
+    expect(city("New program helps people find housing")).toBe(false);
+    expect(city("Help finding Orla Fenwick, 33")).toBe(true);
+    expect(city("Public asked to help locate an elderly man")).toBe(true);
+  });
+});
+
+describe("two writers at once", () => {
+  /** The bindings, with something done just before the first statement matching `sql` is made. */
+  const before = (sql: RegExp, act: () => Promise<unknown>, e: Env = env) => {
+    let done = false;
+    const DB = new Proxy(env.DB, { get(db, prop) {
+      if (prop === "prepare") return (q: string) => {
+        const s = db.prepare(q);
+        if (done || !sql.test(q)) return s;
+        done = true;
+        return { bind: (...v: unknown[]) => ({ run: async () => { await act(); return s.bind(...v).run(); } }) };
+      };
+      const v = Reflect.get(db, prop);
+      return typeof v === "function" ? v.bind(db) : v;
+    } });
+    return { ...e, DB } as Env;
+  };
+  const WRITE = /^\s*UPDATE stories SET headline/, id = "weather-wind-warning-2026-12-10";
+  it("a save that read an older version, or a notice retired since, is refused and changes nothing", async () => {
+    await store(id); await store("road");
+    const ended = before(WRITE, () => endLiveNotice(env, { id, version: 1 }, { status_label: "Ended" }, "x"));
+    await expect(saveStory(ended, id, { headline: "Late" }, { mode: "update" })).rejects.toThrow(/changed while/);
+    expect(await storyRow(id)).toMatchObject({ headline: `Headline ${id}`, status_label: "Ended", version: 2 });
+    await expect(saveStory(before(WRITE, () => archiveStory(env, "road", "x")), "road", { headline: "Late" }, { mode: "update" })).rejects.toThrow(/changed while/);
+    expect(await storyRow("road")).toMatchObject({ headline: "Headline road", version: 1 });
+  });
+  it("an update the editor approved is tried again, not lost", async () => {
+    await store("road");
+    const n = await pend("road", { headline: "Approved", note: "x" });
+    expect(await reviewUpdate(before(WRITE, () => saveStory(env, "road", { dek: "Another" }, { mode: "update" })), n, "approve")).toBe(true);
+    expect(await storyRow("road")).toMatchObject({ headline: "Approved", dek: "Another", version: 3 });
+  });
+});
+
+describe("many endings, and one that fails", () => {
+  const older = (i: number) => `weather-wind-warning-${utc(NOW - (i + 10) * DAY).slice(0, 10)}`;
+  it("does the others, tells the editor about them, and then reports the failure", async () => {
+    for (let i = 0; i < 4; i++) await store(older(i), { headline: `Wind ${i}` });
+    let batches = 0;
+    const DB = new Proxy(env.DB, { get(db, prop) {
+      const v = Reflect.get(db, prop);
+      if (prop === "batch") return (s: D1PreparedStatement[]) => (++batches === 2 ? Promise.reject(new Error("D1 hiccup")) : db.batch(s)); // the first ending; batch 1 is the read
+      return typeof v === "function" ? v.bind(db) : v;
+    } });
+    tg = { ...tg, DB } as Env;
+    await expect(run()).rejects.toThrow(/D1 hiccup/);
+    const rows = await env.DB.prepare("SELECT headline FROM stories WHERE superseded_by = ?").bind(older(0)).all<{ headline: string }>();
+    expect(rows.results).toHaveLength(2);
+    expect(texts).toHaveLength(1);
+    for (const r of rows.results) expect(texts[0]).toContain(r.headline);
+    expect(texts[0].match(/•/g)).toHaveLength(2);
+    // The next run finishes it
+    await run(NOW + 30 * MIN);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM stories WHERE superseded_by IS NOT NULL").first<{ n: number }>())!.n).toBe(3);
+  });
+  it("stops at MAX_ENDINGS and leaves the rest for the next run", async () => {
+    for (let i = 0; i < RETIRE_RULES.MAX_ENDINGS + 6; i++) await store(older(i));
+    expect((await run()).replaced).toHaveLength(RETIRE_RULES.MAX_ENDINGS);
+    expect((await run(NOW + 30 * MIN)).replaced).toHaveLength(5);
+  });
+});
+
+describe("the conditions tool's openNotices", () => {
+  it("leaves out every notice whose label says it ended", async () => {
+    for (const [id, status_label] of [["ns-power-outages-2026-12-10", "Restored"], ["weather-a-2026-12-10", "Ended"], ["weather-b-2026-12-10", "Ongoing"], ["weather-c-2026-12-10", ""]]) await store(id, { status_label });
+    const open = (await tool("conditions", {})).openNotices as Record<string, unknown>[];
+    expect(open.map(n => n.id).sort()).toEqual(["weather-b-2026-12-10", "weather-c-2026-12-10"]);
+    expect(Object.keys(open[0])).toEqual(["id", "headline", "statusLabel", "lastUpdate"]);
   });
 });
 

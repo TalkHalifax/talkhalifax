@@ -78,6 +78,8 @@ const API_NAMES: Record<string, typeof FIELDS[number]> = {
 };
 
 export class NewsroomError extends Error {}
+/** The story changed between reading it and writing it. Nothing was saved. */
+class StoryChanged extends NewsroomError {}
 
 // ---------- A notice's schedule ----------
 const DATE_TIME = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -91,7 +93,7 @@ function scheduleTime(name: string, v: unknown) {
   return utcIso(t);
 }
 // What public/views/notices.js calls urgent, and Halifax Water's cases in isLive (src/notice-retire.ts): keep the three in step
-const URGENT_HEADLINE = /\bboil(?!er)|water quality|emergency|missing|evacuat|shelter in place/i;
+const URGENT_HEADLINE = /\bboil(?!er)|water[- ]quality|do[- ]not[- ](drink|consume|use)|emergency|missing|evacuat|shelter[- ]in[- ]place/i;
 /** A notice still in effect until someone says otherwise, so a schedule must never make it read as over. */
 export function isUrgent(id: string, headline: string, section: string) {
   if (LIVE_NOTICE.test(id) || URGENT_HEADLINE.test(headline)) return true;
@@ -208,10 +210,12 @@ export async function saveStory(env: Env, id: string, input: Record<string, unkn
   const version = existing.version + 1;
   // An update to an archived article brings it back to Developing, chat and all
   const reopen = existing.stage === "archived" && input.reopen === true;
-  await env.DB.prepare(
+  // Only on what was read above: the job that retires notices writes too
+  const saved = await env.DB.prepare(
     `UPDATE stories SET ${[...sets, "version = ?", "updated_at = ?", "last_newsroom_update = ?", "update_note = ?"].join(", ")}
-       ${reopen ? ", stage = 'developing', developing_since = ?, archived_at = NULL" : ""} WHERE id = ?`,
-  ).bind(...Object.values(cols), version, now, now, note, ...(reopen ? [now] : []), id).run();
+       ${reopen ? ", stage = 'developing', developing_since = ?, archived_at = NULL" : ""} WHERE id = ? AND version = ? AND stage = ?`,
+  ).bind(...Object.values(cols), version, now, now, note, ...(reopen ? [now] : []), id, existing.version, existing.stage).run();
+  if (!saved.meta.changes) throw new StoryChanged("That story changed while this was being saved, so nothing was changed. Read it again with get_story, then retry if the change still applies.");
   await snapshot(env, id, version, note, author);
   // Drafts have no readers yet; everything else tells its room
   if (existing.stage !== "draft") await tellRoom(env, id, { t: "updated", version, note });
@@ -282,7 +286,11 @@ export async function reviewUpdate(env: Env, n: number, action: "approve" | "dis
   const res = await env.DB.prepare("UPDATE pending_updates SET status = ?, decided_at = ? WHERE n = ? AND status = 'waiting'")
     .bind(action === "approve" ? "approved" : "discarded", Date.now(), n).run();
   if (!res.meta.changes) return false;
-  if (action === "approve") await saveStory(env, p.story_id, JSON.parse(p.input), { mode: "update", author: p.author, approved: true });
+  // The tap can't be made twice, so one that meets another write tries again on the newer version
+  if (action === "approve") for (let tries = 3; ; tries--) {
+    try { await saveStory(env, p.story_id, JSON.parse(p.input), { mode: "update", author: p.author, approved: true }); break; }
+    catch (e) { if (!(e instanceof StoryChanged) || tries <= 1) throw e; }
+  }
   return true;
 }
 

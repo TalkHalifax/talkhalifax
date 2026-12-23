@@ -8,9 +8,9 @@ import { allow } from "./auth";
 import { weatherWarnings } from "./alerts";
 import { HALIFAX_WATER, readWaterListing, waterCategory, waterId, waterPageBody, waterPublished } from "./halifax-water";
 import { halifaxDate } from "./notice-dates";
-import { isLive, isMissingPerson } from "./notice-retire";
+import { isLive, isMissingPerson, isOver } from "./notice-retire";
 import { NSPOWER, fetchText, powerSummary, slugify } from "./sources";
-import { saysEnded } from "./routes/story-rows";
+import { saysEnded } from "./notice-words";
 import GUIDELINES from "../newsroom/guidelines.md";
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -95,7 +95,7 @@ const TOOLS = [
   { name: "list_stories", description: "Stories on the site: id, kind, stage, version, headline, last update, chat and comment counts.", inputSchema: S({ stage: { type: "string", enum: ["developing", "archived", "draft", "all"], description: "Default: all published (developing + archived)" }, limit: { type: "integer", minimum: 1, maximum: 200 } }) },
   { name: "get_story", description: "One story in full, with its recent version history.", inputSchema: S({ id: str("Story id") }, ["id"]) },
   { name: "publish_story", description: "Create a new story. It appears under Developing with a live chat, or waits for a moderator if review is true. Fails if the id exists.", inputSchema: S({ id: str("Use the source release's slug, e.g. municipality-seeks-public-input-…"), ...STORY_FIELDS, note: str("Optional note for the version history"), review: { type: "boolean", description: "Hold as a draft for moderator approval" }, author: str("Your role or name, e.g. writer") }, ["id", "kind", "headline", "source", "publishedAt"]) },
-  { name: "update_story", description: "Change an existing story. Pass only the fields that change. Changes to published stories wait for the editor's approval on Telegram (it returns pending: \"u12\"), except a change to a live weather or outage notice that only moves numbers, times and dates, which publishes at once (it returns autoApplied); once approved, readers in its room see the update live, with your note.", inputSchema: S({ id: str("Story id"), changes: S(STORY_FIELDS), note: str("One short sentence readers will see, saying what changed"), reopen: { type: "boolean", description: "Move an archived story back to Developing (significant follow-ups only)" }, author: str("Your role or name") }, ["id", "note"]) },
+  { name: "update_story", description: "Change an existing story. Pass only the fields that change. Changes to published stories wait for the editor's approval on Telegram (it returns pending: \"u12\"), except a change to a live weather or outage notice that only moves numbers, times and dates, which publishes at once (it returns autoApplied); once approved, readers in its room see the update live, with your note.", inputSchema: S({ id: str("Story id"), changes: S(STORY_FIELDS), note: str("One short sentence readers will see, saying what changed"), reopen: { type: "boolean", description: "Move an archived story back to Developing (significant follow-ups only). For a notice: make one the site stopped updating current again, when what it's about is in effect again or its source has changed" }, author: str("Your role or name") }, ["id", "note"]) },
   { name: "list_leads", description: "The newsroom's shared queue of possible stories, highest priority first: P0 (right now) always leads, then by score (category, search attention, freshness). Work them in this order.", inputSchema: S({ status: { type: "string", enum: ["open", "claimed", "done", "dropped", "all"], description: "Default: open and claimed" } }) },
   { name: "file_lead", description: "Add a possible story to the queue. Ignored if that source is already a lead.", inputSchema: S({ title: str("Short description"), source_url: str("Source URL"), summary: str("Why it may be worth a story"), source_published_at: str("Source's publish time, ISO 8601"), category: { type: "string", enum: [...CATEGORIES], description: "News category (sets priority); scan_sources suggests one" }, agent: str("Your role or name") }, ["title", "source_url"]) },
   { name: "prioritize_lead", description: "Change a lead's category, or record how much attention it is getting (e.g. the search count from trending), with why. Attention of 200+ searches makes it talk of the town (P1).", inputSchema: S({ id: str("Lead id"), category: { type: "string", enum: [...CATEGORIES] }, attention: { type: "integer", minimum: 0, description: "Approximate searches, e.g. 500 for Google Trends' 500+" }, why: str("What the signal was, e.g. 'Google Trends NS: \"bedford fire\" 2000+'") }, ["id", "why"]) },
@@ -306,11 +306,11 @@ async function conditions(env: Env) {
   const open = await env.DB.prepare(
     `SELECT id, headline, status_label AS statusLabel, last_newsroom_update AS lastUpdate FROM stories s
       WHERE s.stage = 'developing' AND s.kind = 'notice' AND (s.id GLOB 'ns-power-outages-*' OR s.id GLOB 'weather-*')
-        AND s.superseded_by IS NULL AND s.status_label != 'Ended' ORDER BY s.published_at DESC LIMIT 20`,
-  ).all();
+        AND s.superseded_by IS NULL ORDER BY s.published_at DESC`,
+  ).all<{ id: string; headline: string; statusLabel: string; lastUpdate: string | null }>();
   return {
     note: `Weather items are in effect now. Power totals are province-wide; outages become a lead at ${OUTAGES_AT}+ customers. Facts for these stories come only from this tool's output: copy them exactly, with the time they were updated. openNotices are our live notices: bring each up to date with these items (guidelines, "Live conditions").`,
-    openNotices: open.results,
+    openNotices: open.results.filter(n => !saysEnded(n.statusLabel)).slice(0, 20),
     ...(weather.status === "rejected" ? { weatherUnavailable: String(weather.reason) } : {}),
     ...(power.status === "rejected" ? { powerUnavailable: String(power.reason) } : {}),
     items: items.map(i => {
@@ -423,7 +423,7 @@ async function completeLead(env: Env, a: Record<string, any>) {
 }
 
 interface DueRow {
-  id: string; kind: string; section: string; headline: string; dek: string; body: string; status_label: string;
+  id: string; kind: string; section: string; headline: string; dek: string; facts: string; body: string; actions: string; status_label: string;
   source: string; publishedAt: string; lastUpdate: string | null; lastCheckin: string | null; lastCheckinNotes: string;
 }
 /** Every story due a check-in, in the order to do them: missing people unchecked for a day, then live notices, then the
@@ -431,7 +431,7 @@ interface DueRow {
 async function dueCheckins(env: Env) {
   const due = iso(now() - CHECKIN_MS), liveDue = iso(now() - LIVE_CHECKIN_MS), missingDue = iso(now() - MISSING_CHECKIN_MS);
   const rows = await env.DB.prepare(
-    `SELECT id, kind, section, headline, dek, body, status_label, source_url AS source, published_at AS publishedAt, last_newsroom_update AS lastUpdate,
+    `SELECT id, kind, section, headline, dek, facts, body, actions, status_label, source_url AS source, published_at AS publishedAt, last_newsroom_update AS lastUpdate,
             last_checkin_at AS lastCheckin, checkin_note AS lastCheckinNotes
        FROM stories
       WHERE stage = 'developing' AND kind != 'skip' AND superseded_by IS NULL AND (last_checkin_at IS NULL OR last_checkin_at < ?)
@@ -439,7 +439,7 @@ async function dueCheckins(env: Env) {
   ).bind(liveDue).all<DueRow>();
   const first: (DueRow & { live: boolean; missingPerson: boolean })[] = [], live: typeof first = [], rest: typeof first = [];
   for (const r of rows.results) {
-    const row = { ...r, live: isLive(r), missingPerson: r.kind === "notice" && !saysEnded(r.status_label) && isMissingPerson(r) };
+    const row = { ...r, live: isLive(r), missingPerson: r.kind === "notice" && isMissingPerson(r) && !isOver(r) };
     if (row.live) live.push(row);
     else if (r.lastCheckin && r.lastCheckin >= due) continue;
     else (row.missingPerson && (r.lastCheckin ?? r.publishedAt) < missingDue ? first : rest).push(row);
@@ -464,7 +464,7 @@ async function checkinQueue(env: Env, limit: number) {
   const chatOf = new Map(chat.map(c => [c.id, c.n]));
   return {
     now: iso(),
-    due: due.map(({ section: _s, dek: _d, body: _b, status_label: _l, ...r }) => ({ ...r, chatSinceCheckin: chatOf.get(r.id) ?? 0 })),
+    due: due.map(({ section: _s, dek: _d, facts: _f, body: _b, actions: _a, status_label: _l, ...r }) => ({ ...r, chatSinceCheckin: chatOf.get(r.id) ?? 0 })),
   };
 }
 

@@ -1,3 +1,5 @@
+import { saysEnded } from "../notice-words";
+
 export interface StoryRow {
   id: string; kind: string; status: string; section: string; area: string; headline: string; dek: string;
   facts: string; body: string; means: string; actions: string; status_label: string; superseded_by: string | null;
@@ -12,9 +14,7 @@ export interface StoryRow {
 // Labels that already say how a notice ended (covers RESOLVED in public/views/notices.js)
 const SAYS_ENDED = /\b(lifted|final update|resolved|reopened|located|cancell?ed|ended|over|restored|completed)\b/i;
 
-/** Whether a label says the whole thing ended. "Partially reopened" and "Not yet lifted" don't. */
-export const saysEnded = (label: string) =>
-  (SAYS_ENDED.test(label) || /\bfound\b/i.test(label)) && !/\b(not|partial(ly)?|partly|some|most|nearly|almost|yet|will|to be|expected|until)\b/i.test(label);
+export { saysEnded };
 
 /** A notice we've stopped updating (src/notice-retire.ts). It says nothing about whether the thing itself is over. */
 export const RETIRED_LABEL = "No longer updated";
