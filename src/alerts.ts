@@ -2,7 +2,8 @@ import { Env } from "./env";
 
 // Environment Canada's warnings, watches and statements for Halifax: the banners on Home, the Notices page and the
 // conditions tool. Shown as official titles with links. Nothing here is rewritten; the newsroom isn't involved.
-const ECCC = "https://api.weather.gc.ca/collections/citypageweather-realtime/items?f=json&identifier=ns-19";
+const HALIFAX = "ns-19"; // Environment Canada's id for the city
+const ECCC = `https://api.weather.gc.ca/collections/citypageweather-realtime/items?f=json&identifier=${HALIFAX}`;
 const STALE_MS = 45 * 60_000;
 const UA = { "user-agent": "Mozilla/5.0 (TalkHalifax; Cloudflare Worker)" };
 
@@ -32,13 +33,13 @@ const iso = (t: number) => new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
 export const weatherWarnings = async (): Promise<Alert[]> => (await readWarnings()).items;
 
 /** The same list, with whether it can be trusted to be all of it. `whole` is false when the feed has no list of warnings,
- *  or one that can't be named: the banner shows what there is, but nothing may be taken as ended from it. */
+ *  one that can't be named, or a record that doesn't say it's Halifax's: the banner shows what there is, but nothing may be taken as ended from it. */
 export async function readWarnings(): Promise<{ items: Alert[]; whole: boolean }> {
-  const r = await fetch(ECCC, { headers: UA });
+  const r = await fetch(ECCC, { headers: UA, signal: AbortSignal.timeout(20_000) });
   if (!r.ok) throw new Error(`${ECCC} ${r.status}`);
-  const p = JSON.parse(await r.text()).features[0].properties;
+  const record = JSON.parse(await r.text()).features[0], p = record.properties;
   const out: Alert[] = [];
-  let whole = Array.isArray(p.warnings);
+  let whole = Array.isArray(p.warnings) && (record.id === HALIFAX || p.identifier === HALIFAX);
   for (const w of p.warnings || []) {
     const events = w && Array.isArray(w.events) ? w.events : [w];
     if (!events.length) whole = false;

@@ -9,7 +9,7 @@ import { readWarnings } from "./alerts";
 import type { Env } from "./env";
 import { type WaterListing, readWaterListing, waterId } from "./halifax-water";
 import { addDays, halifaxDate, lastListed, listedDates } from "./notice-dates";
-import { dangerEnded, personLocated, saysEnded, warnsOfDanger } from "./notice-words";
+import { dangerEnded, personLocated, saysEnded, squash, warnsOfDanger } from "./notice-words";
 import { customersOut, powerSummary, slugify } from "./sources";
 import { LIVE_NOTICE, endLiveNotice, isUrgent } from "./stories";
 import { tellEditor } from "./telegram";
@@ -34,8 +34,8 @@ export interface NoticeRow {
 // ---------- what a notice is about ----------
 
 const list = (json: string): unknown[] => { try { const v = JSON.parse(json || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
-const strings = (json = "") => list(json).filter((x): x is string => typeof x === "string");
-const factLines = (json = "") => list(json).filter((f): f is { k: string; v: string } => !!f && typeof f === "object").map(f => `${f.k}: ${f.v}`);
+const strings = (json = "") => list(json).filter((x): x is string => typeof x === "string").map(squash);
+const factLines = (json = "") => list(json).filter((f): f is { k: string; v: string } => !!f && typeof f === "object").map(f => squash(`${f.k}: ${f.v}`));
 /** A notice's words, as stored. Whatever wasn't read counts as not said. */
 export interface Words { id: string; headline: string; section?: string; dek?: string; facts?: string; body?: string; actions?: string }
 const POLICE = /\b(police|rcmp)\b/i;
@@ -58,7 +58,7 @@ const SEEKING = new RegExp([
   `\\b(?:look|search)(?:ing|es|s)? for\\b[^!?]{0,80}(?:\\b${PERSON}\\b|,\\s*(?:aged?\\s+)?\\d{1,3}\\b|\\b\\d{1,3}[- ]year[- ]old\\b)`, "\\bwhereabouts\\b",
 ].join("|"), "i");
 // Outside police notices the public is asked for all sorts of help, so it has to say someone, by a person word or an age
-const SEEKING_SOMEONE = new RegExp(`\\b(?:find|finding|locat(?:e|ing)|(?:look|search)(?:ing|es|s)? for|whereabouts of)\\b[^!?]{0,60}(?:\\b(?!people\\b)${PERSON}\\b|,\\s*(?:aged?\\s+)?\\d{1,3}(?=$|[,;]|\\.\\s|\\.$|\\s+(?:last|who|was|is|has|from|of|missing)\\b)|\\b\\d{1,3}[- ]year[- ]old\\b)`, "i");
+const SEEKING_SOMEONE = new RegExp(`\\b(?:find|finding|locat(?:e|ing)|(?:look|search)(?:ing|es|s)? for|whereabouts of)\\b[^!?]{0,60}(?:\\b(?!people\\b)${PERSON}\\b(?![- ]?(?:care|friendly|programs?|cent(?:re|er)s?|services?|activit\\w*|housing|jobs?|spaces?|safety|seats?)\\b)|,\\s*(?:aged?\\s+)?\\d{1,3}(?=$|[,;]|\\.\\s|\\.$|\\s+(?:last|who|was|is|has|from|of|missing)\\b)|\\b\\d{1,3}[- ]year[- ]old\\b)`, "i");
 const WANTED =/\b(wanted|warrants?|suspects?|stolen|fugitive)\b/i;
 // Police releases often close with "anyone with information that could help find the driver"
 const NOT_A_PERSON = /\b(drivers?|vehicles?|trucks?|cars?|owners?|witness(es)?)\b/i;
@@ -68,7 +68,7 @@ const sentences = (s: string) => s.split(/(?<=[.!?])\s+(?=[A-Z])/);
  *  age and is checked first. Shared by the rules here and the check-in queue. */
 export function isMissingPerson(s: Words): boolean {
   if (LIVE_NOTICE.test(s.id)) return false;
-  const top = `${s.headline}. ${s.dek ?? ""}`, all = `${top} ${strings(s.body).join(" ")}`;
+  const top = squash(`${s.headline}. ${s.dek ?? ""}`), all = `${top} ${strings(s.body).join(" ")}`;
   if (/\bmissing\b/i.test(top) || LAST_SEEN.test(top) || MISSING_CLEAR.test(all)) return true;
   const crimeOnly = isPolice(s) && CRIME.test(top) && (WANTED.test(top) || !LOOKED_FOR.test(top));
   if (LAST_SEEN.test(all) && !crimeOnly) return true;
@@ -89,7 +89,7 @@ export const isEmergency = (s: Words): boolean =>
  *  order or advisory to have ended, and a missing person needs to have been located. */
 export function isOver(s: Words & { status_label: string }): boolean {
   if (LIVE_NOTICE.test(s.id)) return saysEnded(s.status_label);
-  if (isMissingPerson(s)) return personLocated(s.status_label, s.headline, [s.dek ?? "", ...factLines(s.facts), ...strings(s.body)].join("\n"));
+  if (isMissingPerson(s)) return personLocated(s.status_label, s.headline, [squash(s.dek ?? ""), ...factLines(s.facts), ...strings(s.body)]);
   return isEmergency(s) ? dangerEnded(s.status_label) : saysEnded(s.status_label);
 }
 
@@ -178,7 +178,8 @@ export function liveType(id: string): { type: string; day: string } | null {
 
 const NOTE_WEATHER = "Environment Canada no longer lists this.", NOTE_REPLACED = "Replaced by a newer notice.";
 
-type Told = { ended: string[]; replaced: string[]; stopped: string[] };
+/** What the editor is told: headlines, and how many updates waiting for them were marked expired. */
+type Told = { ended: string[]; replaced: string[]; stopped: string[]; expired: number };
 
 async function endLiveNotices(env: Env, open: NoticeRow[], now: number, told: Told, failures: unknown[]) {
   const rows = open.filter(n => liveType(n.id) && !n.superseded_by && !saysEnded(n.status_label));
@@ -196,19 +197,23 @@ async function endLiveNotices(env: Env, open: NoticeRow[], now: number, told: To
     const newest = new Map<string, { id: string; day: string }>();
     for (const k of known) {
       const t = liveType(k.id), top = t && newest.get(t.type);
-      if (t && (!top || t.day > top.day)) newest.set(t.type, { id: k.id, day: t.day });
+      // One dated ahead is a mistake, and would keep replacing the real ones until its day came
+      if (t && t.day <= halifaxDate(now) && (!top || t.day > top.day)) newest.set(t.type, { id: k.id, day: t.day });
     }
     let left = RETIRE_RULES.MAX_ENDINGS;
     /** One ending. A failure is kept for the end of the run, so it stops neither the others nor the message about them. */
-    const attempt = async (n: NoticeRow, into: string[], act: () => Promise<boolean>) => {
+    const attempt = async (n: NoticeRow, into: string[], act: () => Promise<false | { expired: number }>) => {
       if (left <= 0) return;
       left--;
-      try { if (await act()) { into.push(n.headline); delete watch[n.id]; } } catch (e) { failures.push(e); }
+      try {
+        const done = await act();
+        if (done) { into.push(n.headline); told.expired += done.expired; delete watch[n.id]; }
+      } catch (e) { failures.push(e); }
     };
     const current: NoticeRow[] = [];
     for (const n of rows) {
-      const top = newest.get(liveType(n.id)!.type)!;
-      if (top.id === n.id) current.push(n);
+      const { type, day } = liveType(n.id)!, top = newest.get(type);
+      if (!top || top.id === n.id || day > top.day) current.push(n);
       else await attempt(n, told.replaced, () => endLiveNotice(env, n, { superseded_by: top.id }, NOTE_REPLACED));
     }
     const weather = current.filter(n => n.id.startsWith("weather-")), outages = current.filter(n => n.id.startsWith("ns-power-outages-"));
@@ -220,7 +225,7 @@ async function endLiveNotices(env: Env, open: NoticeRow[], now: number, told: To
     if (listed) for (const n of weather) if (secondRead(watch, n.id, !listed.has(liveType(n.id)!.type), now, since(n)))
       await attempt(n, told.ended, () => endLiveNotice(env, n, { status_label: "Ended" }, NOTE_WEATHER));
     if (out !== null) for (const n of outages) if (secondRead(watch, n.id, out < RETIRE_RULES.OUTAGES_UNDER, now, since(n)))
-      await attempt(n, told.stopped, async () => (await archiveNotices(env, [n])).length > 0);
+      await attempt(n, told.stopped, async () => { const a = await archiveNotices(env, [n]); return a.ids.length > 0 && a; });
   }
 
   const after = JSON.stringify(watch);
@@ -231,18 +236,18 @@ async function endLiveNotices(env: Env, open: NoticeRow[], now: number, told: To
 // ---------- the job ----------
 
 /** Retires these notices in one go, each only if it's still developing and still the version we read. Returns the ids it
- *  retired. The list travels as one JSON value, so its length never meets D1's limit of 100 values to a query. */
-async function archiveNotices(env: Env, notices: { id: string; version: number }[]): Promise<string[]> {
-  if (!notices.length) return [];
+ *  retired, and how many waiting updates that expired. The list travels as one JSON value, so its length never meets D1's limit of 100 values to a query. */
+async function archiveNotices(env: Env, notices: { id: string; version: number }[]): Promise<{ ids: string[]; expired: number }> {
+  if (!notices.length) return { ids: [], expired: 0 };
   const read = JSON.stringify(notices.map(n => `${n.id} ${n.version}`)), READ = "id || ' ' || version IN (SELECT value FROM json_each(?))";
-  const [res] = await env.DB.batch<{ id: string }>([
+  const [res, expired] = await env.DB.batch<{ id: string }>([
     env.DB.prepare(`UPDATE stories SET stage = 'archived', archived_at = ? WHERE kind = 'notice' AND stage = 'developing' AND ${READ} RETURNING id`)
       .bind(new Date().toISOString().replace(/\.\d+Z$/, "Z"), read),
     // An old update to a weather or outage notice, approved now, would bring back numbers and labels long out of date
     env.DB.prepare(`UPDATE pending_updates SET status = 'expired', decided_at = ? WHERE status = 'waiting' AND (story_id GLOB 'weather-*' OR story_id GLOB 'ns-power-outages-*')
       AND story_id IN (SELECT id FROM stories WHERE stage = 'archived' AND ${READ})`).bind(Date.now(), read),
   ]);
-  return res.results.map(r => r.id);
+  return { ids: res.results.map(r => r.id), expired: expired.meta.changes };
 }
 
 const html = (s: string) => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!));
@@ -255,6 +260,7 @@ export function summary(told: Told): string {
     ...part("Marked Ended: Environment Canada no longer lists them", told.ended),
     ...part("Replaced by a newer notice of the same kind", told.replaced),
     ...part(`No longer updated: under ${RETIRE_RULES.OUTAGES_UNDER} customers without power across the province, twice in a row`, told.stopped),
+    ...(told.expired ? [`${told.expired} ${told.expired === 1 ? "update" : "updates"} waiting for you on closed notices can't be approved any more.`] : []),
   ];
   return parts.length ? `🗂 <b>Weather and outage notices closed without approval</b>\n\n${parts.join("\n\n")}` : "";
 }
@@ -278,13 +284,13 @@ export async function retireNotices(env: Env) {
     else if (l) failures.push(new Error("Halifax Water's listing pages couldn't all be read"));
   }
   const old = open.filter(n => decide(n, now, { water, waiting }).retire);
-  const retired = await archiveNotices(env, old).catch(e => { failures.push(e); return [] as string[]; });
+  const retired = await archiveNotices(env, old).catch(e => { failures.push(e); return { ids: [] as string[], expired: 0 }; });
 
-  const told: Told = { ended: [], replaced: [], stopped: [] };
+  const told: Told = { ended: [], replaced: [], stopped: [], expired: retired.expired };
   const gone = new Set(old.map(n => n.id));
   await endLiveNotices(env, open.filter(n => !gone.has(n.id)), now, told, failures).catch(e => { failures.push(e); });
   const text = summary(told);
   if (text) await tellEditor(env, text);
   if (failures.length) throw new Error(failures.map(e => (e as Error)?.message ?? String(e)).join("; ").slice(0, 500));
-  return { retired, ...told };
+  return { retired: retired.ids, ...told };
 }

@@ -3,8 +3,9 @@ import { NewsroomError } from "./stories";
 
 export const NSPOWER = "https://outagemap.nspower.ca";
 
+/** A source's page or data. One that takes over 20 seconds, body included, fails like any other. */
 export async function fetchText(url: string) {
-  const r = await fetch(url, { headers: { "user-agent": "TalkHalifax newsroom (Cloudflare Worker)" } });
+  const r = await fetch(url, { headers: { "user-agent": "TalkHalifax newsroom (Cloudflare Worker)" }, signal: AbortSignal.timeout(20_000) });
   if (!r.ok) throw new NewsroomError(`Fetching ${url} failed: ${r.status}`);
   return r.text();
 }

@@ -1,6 +1,7 @@
 import { Env, User, json, randomId } from "./env";
 import { approvalOn, offerPush, sendDraft, sendUpdate, tellEditor } from "./telegram";
 import { screen } from "./screen";
+import { halifaxDate } from "./notice-dates";
 
 // ---------- When a developing story moves down to Articles ----------
 // All of these must hold, or it has been developing longer than MAX_DEVELOPING.
@@ -128,22 +129,26 @@ function numberOnly(current: Record<string, unknown>, cols: Record<string, unkno
 /**
  * Ends or replaces a weather or outage notice without the editor's tap. Only the job in src/notice-retire.ts calls this:
  * the journalist's own changes go through saveStory, whose approval rules it doesn't touch. It changes the one field, on
- * the version the job read, so an update that landed meanwhile wins (false). An update still waiting for the editor is
- * marked 'expired' with it: approving one later would undo this.
+ * the version the job read, so an update that landed meanwhile wins (false), and so does a replacement readers can't open.
+ * An update still waiting for the editor is marked 'expired' with it, since approving one later would undo this: `expired`
+ * is how many. All of it is saved, with its place in the history, or none is.
  */
-export async function endLiveNotice(env: Env, n: { id: string; version: number }, change: { status_label: "Ended" } | { superseded_by: string }, note: string) {
+export async function endLiveNotice(env: Env, n: { id: string; version: number }, change: { status_label: "Ended" } | { superseded_by: string }, note: string): Promise<false | { expired: number }> {
   if (!LIVE_NOTICE.test(n.id)) throw new Error(`${n.id} isn't a weather or outage notice.`);
   const [col, value] = "status_label" in change ? ["status_label", change.status_label] : ["superseded_by", change.superseded_by];
   const version = n.version + 1, now = nowIso();
-  const [res] = await env.DB.batch([
+  const DONE = `id = ? AND version = ? AND ${col} = ? AND update_note = ?`, done = [n.id, version, value, note];
+  const readable = col === "superseded_by" ? " AND EXISTS (SELECT 1 FROM stories r WHERE r.id = ? AND r.kind = 'notice' AND r.stage IN ('developing', 'archived'))" : "";
+  const [res, , expired] = await env.DB.batch([
     env.DB.prepare(`UPDATE stories SET ${col} = ?, version = ?, updated_at = ?, last_newsroom_update = ?, update_note = ?
-      WHERE id = ? AND kind = 'notice' AND stage = 'developing' AND version = ?`).bind(value, version, now, now, note, n.id, n.version),
+      WHERE id = ? AND kind = 'notice' AND stage = 'developing' AND version = ?${readable}`).bind(value, version, now, now, note, n.id, n.version, ...(readable ? [value] : [])),
+    // What snapshot() saves, as part of the same batch
+    env.DB.prepare(`INSERT INTO story_versions (story_id, version, snapshot, note, created_at, author)
+      SELECT id, version, json_object(${FIELDS.map(f => `'${f}', ${f}`).join(", ")}), ?, ?, 'notices job' FROM stories WHERE ${DONE}`).bind(note, now, ...done),
     env.DB.prepare(`UPDATE pending_updates SET status = 'expired', decided_at = ? WHERE story_id = ? AND status = 'waiting'
-      AND EXISTS (SELECT 1 FROM stories WHERE id = ? AND version = ? AND ${col} = ? AND update_note = ?)`).bind(Date.now(), n.id, n.id, version, value, note),
+      AND EXISTS (SELECT 1 FROM stories WHERE ${DONE})`).bind(Date.now(), n.id, ...done),
   ]);
-  if (!res.meta.changes) return false;
-  await snapshot(env, n.id, version, note, "notices job");
-  return true;
+  return res.meta.changes ? { expired: expired.meta.changes } : false;
 }
 
 /** Create a story (developing, or a draft held for review) or update an existing one. Shared by the REST endpoint and the MCP tools. */
@@ -167,6 +172,9 @@ export async function saveStory(env: Env, id: string, input: Record<string, unkn
     if (opts.mode === "update") throw new NewsroomError(`No story with id ${id}. Use publish_story to create it.`);
     for (const need of ["kind", "headline", "source_url", "published_at"]) if (cols[need] == null) throw new NewsroomError(`New stories need ${need === "source_url" ? "source" : need === "published_at" ? "publishedAt" : need}.`);
     checkSchedule(id, cols);
+    // The newest of these replaces the others of its kind (src/notice-retire.ts), so a date that's a mistake does harm
+    const dated = LIVE_NOTICE.test(id) && id.match(/-(\d{4}-\d{2}-\d{2})$/)?.[1];
+    if (dated && dated > halifaxDate(Date.now() + 864e5)) throw new NewsroomError(`${id} is dated more than a day ahead. Use the id the conditions tool gives.`);
     // Once the editor's Telegram is set up, every new article waits for approval; notices still publish at once
     const held = opts.review || (cols.kind === "article" && approvalOn(env));
     const stage = held && cols.kind !== "skip" ? "draft" : "developing";
