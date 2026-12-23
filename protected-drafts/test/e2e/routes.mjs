@@ -147,9 +147,11 @@ const SEED_LATEST = [
   apiUser("u_e2e_writer", "newsroom", "e2e-writer", "Tessa Writer", "journalist"),
   "UPDATE stories SET author_id = 'u_e2e_writer' WHERE id = 'e2e-long';",
 ].join(" ");
-// Four City Hall notices, none urgent and none at `now`, so "Right now" (the three notices at `now` fill it), the alert
+// Six City Hall notices, none current and urgent, and none at `now`, so "Right now" (the three notices at `now` fill it), the alert
 // bar, the LIVE count and Articles don't change. On Notices, e2e-notice-updated is current (City, info); e2e-notice-ended ("ended") and
 // e2e-notice-superseded (superseded_by) are resolved, so under Earlier. The draft never leaves the database.
+// #215: e2e-notice-retired has an urgent headline and is hours old, so only its stage keeps it out of the bar, the rail and
+// the urgent count; e2e-notice-over is retired too, but its label says how it ended.
 const hoursBefore = h => new Date(Date.parse(now) - h * 36e5).toISOString().replace(/\.\d+Z$/, "Z");
 const mixedNotice = (id, stage, headline, at, { updated = null, version = 1, supersededBy = null } = {}) => `INSERT INTO stories (id, kind, section, area, headline, dek, facts, body, means, source_url, published_at, updated_at, last_newsroom_update, version, stage, developing_since, superseded_by)
   VALUES (${[id, "notice", "City Hall", "Halifax", headline, "A dek", "[]", '["A sentence."]', "[]", "https://www.halifax.ca/", at, updated ?? at].map(q).join(", ")}, ${updated ? q(updated) : "NULL"}, ${version}, ${q(stage)}, ${q(at)}, ${supersededBy ? q(supersededBy) : "NULL"});`;
@@ -160,12 +162,16 @@ const SEED_MIXED = [
   mixedNotice("e2e-notice-superseded", "archived", "A notice that was replaced", hoursBefore(6), { supersededBy: "e2e-notice" }),
   // Its schedule has passed (#179), but it's archived, which wins (#215). Already resolved, so its label changes nothing else here
   `UPDATE stories SET status_label = 'Upcoming', starts_at = '${hoursBefore(5)}', ends_at = '${hoursBefore(1)}' WHERE id = 'e2e-notice-superseded';`,
+  mixedNotice("e2e-notice-retired", "archived", "House fire on one street", hoursBefore(8), { updated: hoursBefore(7), version: 2 }),
+  mixedNotice("e2e-notice-over", "archived", "A notice about a closed trail", hoursBefore(30), { updated: hoursBefore(26), version: 2 }),
+  "UPDATE stories SET status_label = 'Ongoing', update_note = 'Crews are on site' WHERE id = 'e2e-notice-retired';",
+  "UPDATE stories SET status_label = 'Ended', update_note = 'The trail is open' WHERE id = 'e2e-notice-over';",
 ].join(" ");
 // Latest, exactly, in order (#191: settled articles only): e2e-article (at `now`), e2e-api-archived (a day ago) and
 // e2e-long (two days). Never a notice, a draft or a developing article.
 const LATEST_IDS = ["e2e-article", "e2e-api-archived", "e2e-long"];
 // Every published notice in the seed: none is in Latest, and each is listed on Notices
-const NOTICE_IDS = ["hw-e2e-boil", "hw-e2e-shutoff", "hw-e2e-changed", "e2e-notice", "e2e-notice-updated", "e2e-notice-ended", "e2e-notice-superseded"];
+const NOTICE_IDS = ["hw-e2e-boil", "hw-e2e-shutoff", "hw-e2e-changed", "e2e-notice", "e2e-notice-updated", "e2e-notice-ended", "e2e-notice-superseded", "e2e-notice-retired", "e2e-notice-over"];
 // This run's marker: a user only this run's data has, so the Worker on the port can be checked as ours. A user, not a
 // story, since some checks count stories exactly: Developing pins exactly three, and Latest has exactly LATEST_IDS.length
 // cards (the #62 T2 Latest checks, the offline check, and the equal-height checks).
@@ -1190,6 +1196,136 @@ try {
       }
 
       await p.close();
+    }
+
+    // #215: a retired notice (stage archived) is never current, even hours old with an urgent headline: under Earlier,
+    // quiet, with its label, and not in the counts, the alert bar, Right now or the urgent mark
+    {
+      const n = await open("notices");
+      await n.waitForSelector('#nEarlier [data-article="e2e-notice-retired"]', { timeout: 10000 }).catch(() => {});
+      await n.waitForFunction(() => document.getElementById("tabNotices")?.getAttribute("aria-label") === "Notices, 2 urgent", { timeout: 10000 }).catch(() => {});
+      const got = await n.evaluate(() => {
+        const c = document.querySelector('#nEarlier [data-article="e2e-notice-retired"]');
+        const count = t => document.querySelector(`#nFilters [data-nf="${t}"] .c`)?.textContent ?? "";
+        return { cls: c?.className ?? "missing", label: c?.querySelector(".st")?.textContent ?? "", current: !!document.querySelector('#nActive [data-article="e2e-notice-retired"]'),
+          all: count("All"), cards: document.querySelectorAll("#nActive .ncard").length, emergency: count("Emergency"), more: document.getElementById("nMore")?.hidden, tab: document.getElementById("tabNotices").getAttribute("aria-label") };
+      });
+      ok(got.cls === "ncard resolved" && got.label === "No longer updated" && !got.current, `${label}: a retired notice is under Earlier, quiet, labelled No longer updated`, JSON.stringify(got));
+      ok(got.cards > 0 && got.all === String(got.cards) && got.emergency === "" && got.tab === "Notices, 2 urgent", `${label}: a retired notice isn't in the type counts or the urgent mark`, JSON.stringify(got));
+      ok(got.more === true, `${label}: with 24 or fewer under Earlier there's no Show more`, String(got.more));
+      await n.close();
+
+      const h = await open("home");
+      await h.waitForFunction(() => !!document.querySelector('#abarMore[aria-expanded="false"]') && !!document.querySelector("#railBody a.feed-row[data-article]"), { timeout: 10000 }).catch(() => {});
+      await h.evaluate(() => document.querySelector('#abarMore[aria-expanded="false"]')?.click());
+      await h.waitForSelector('#abars [data-article="hw-e2e-boil"]', { timeout: 10000 }).catch(() => {});
+      const on = await h.evaluate(() => ({ bar: [...document.querySelectorAll("#abars [data-article]")].map(a => a.dataset.article), rail: [...document.querySelectorAll("#railBody [data-article]")].map(a => a.dataset.article) }));
+      ok(on.bar.includes("hw-e2e-boil") && on.rail.length > 0 && ![...on.bar, ...on.rail].includes("e2e-notice-retired"), `${label}: a retired notice is in neither the alert bar nor Right now`, JSON.stringify(on));
+      await h.close();
+    }
+
+    // #215: a retired notice's own page. Each opens from Notices, once the stories are in, so a replaced one knows its newer one
+    {
+      const LINE = "We've stopped updating this notice. Check the original for the latest.";
+      const read = async (id, headline) => {
+        const n = await open("notices");
+        await n.waitForSelector(`#notices [data-article="${id}"]`, { timeout: 10000 }).catch(() => {});
+        await n.evaluate(x => { location.hash = `#article-${x}`; }, id);
+        const h = await heading(n, headline);
+        const got = await n.evaluate(() => {
+          const banners = [...document.querySelectorAll("#article .updated-banner")], a = banners[0]?.querySelector("a");
+          return { kicker: document.querySelector("#article .kicker")?.textContent ?? "", lines: banners.map(b => b.textContent.trim()), newer: document.querySelector("#article .banner")?.dataset.article ?? "",
+            link: a ? [a.textContent, a.getAttribute("href"), a.target, a.rel].join(" ") : "", stage: !!document.getElementById("stageBtn") };
+        });
+        await n.close();
+        return { ...got, opened: h === headline };
+      };
+      const retired = await read("e2e-notice-retired", "House fire on one street");
+      ok(retired.opened && retired.kicker.endsWith("No longer updated") && JSON.stringify(retired.lines) === JSON.stringify([LINE]) && retired.link === "the original https://www.halifax.ca/ _blank noopener",
+        `${label}: a retired notice says we've stopped updating it, links to its original and offers no Latest update`, JSON.stringify(retired));
+      const over = await read("e2e-notice-over", "A notice about a closed trail");
+      ok(over.opened && over.kicker.endsWith("Ended") && over.lines.length === 1 && over.lines[0].startsWith("Latest update") && over.lines[0].includes("The trail is open"), `${label}: one whose label says how it ended keeps its last update, without the line`, JSON.stringify(over));
+      const replaced = await read("e2e-notice-superseded", "A notice that was replaced");
+      ok(replaced.opened && replaced.newer === "e2e-notice" && !replaced.lines.length, `${label}: a replaced one points to the newer notice, without the line`, JSON.stringify(replaced));
+      const current = await read("e2e-notice", "A notice about a road");
+      ok(current.opened && !current.lines.length, `${label}: a current notice has no such line`, JSON.stringify(current));
+      ok(![retired, over, replaced, current].some(x => x.stage), `${label}: a reader has no stage button on a notice`);
+    }
+
+    // #215: a moderator makes a retired notice current again, then stops updating it, with the page and the lists following.
+    // Real taps on the real endpoint, in a context of its own; it ends archived, as the seed had it, whatever happens.
+    {
+      const ctx = await browser.createBrowserContext(), ID = "e2e-notice-retired";
+      try {
+        await ctx.setCookie({ name: "th_session", value: "s_e2e_mod", domain: new URL(B).hostname, path: "/" });
+        const m = await ctx.newPage();
+        m.on("pageerror", e => errors.push(`${label} (notice stage): ${e.message}`));
+        await m.setViewport({ width, height, isMobile: width < 500, hasTouch: width < 500 });
+        await m.goto(`${B}/#notices`, { waitUntil: "load" });
+        let why = await m.waitForFunction(() => document.getElementById("meBtn")?.getAttribute("aria-label") === "Your profile (E2E Moderator)", { timeout: 10000 }).then(() => "", () => "not signed in");
+        const button = async (id, text) => {
+          await m.evaluate(x => { location.hash = `#article-${x}`; }, id);
+          return m.waitForFunction((x, t) => location.hash === `#article-${x}` && document.getElementById("stageBtn")?.textContent === t, { timeout: 10000 }, id, text).then(() => "", () => `no "${text}" button on ${id}`);
+        };
+        const becomes = text => m.waitForFunction(t => document.getElementById("stageBtn")?.textContent === t, { timeout: 10000 }, text).then(() => "", () => `the button never became "${text}"`);
+        const listed = async box => {
+          await m.evaluate(() => { location.hash = "#notices"; });
+          return m.waitForSelector(`#${box} [data-article="${ID}"]`, { timeout: 5000 }).then(() => "", () => `not in #${box}`);
+        };
+        const page = () => m.evaluate(() => ({ kicker: document.querySelector("#article .kicker")?.textContent ?? "", stopped: document.querySelector("#article").textContent.includes("We've stopped updating this notice") }));
+        why = why || await button(ID, "Make current again") || await tryClick(m, "#stageBtn") || await becomes("Stop updating (moves to Earlier)");
+        let at = await page();
+        why = why || await listed("nActive");
+        ok(!why && at.kicker.endsWith("Ongoing") && !at.stopped, `${label}: a moderator makes a retired notice current again, and it moves to the current list`, why || JSON.stringify(at));
+        why = why || await button(ID, "Stop updating (moves to Earlier)") || await tryClick(m, "#stageBtn") || await becomes("Make current again");
+        at = await page();
+        why = why || await listed("nEarlier");
+        ok(!why && at.kicker.endsWith("No longer updated") && at.stopped, `${label}: a moderator stops updating a notice, and it moves to Earlier`, why || JSON.stringify(at));
+        why = await button("e2e-article", "Move back to Developing") || await button("e2e-developing", "Move to Articles (closes and clears the chat)");
+        ok(!why, `${label}: an article's stage button reads as it did`, why);
+        await m.close();
+      } catch (e) { ok(false, `${label}: the stage button on a notice`, String(e?.message ?? e).split("\n")[0]); } finally {
+        await fetch(`${B}/api/stories/${ID}/stage`, { method: "POST", headers: { cookie: "th_session=s_e2e_mod", origin: B, "content-type": "application/json" }, body: '{"stage":"archived"}' }).catch(() => {});
+        await ctx.close().catch(() => {});
+      }
+    }
+
+    // #215: Earlier shows 24, then 24 more each time, by keyboard and by tap: focus goes to the first new card, the page
+    // stays where it is, and choosing a type starts again. The stories are stubbed: 60 retired notices, half about roads.
+    {
+      const n = await browser.newPage();
+      n.on("pageerror", e => errors.push(`${label} #notices (a long Earlier): ${e.message}`));
+      await n.setViewport({ width, height, isMobile: width < 500, hasTouch: width < 500 });
+      await n.setBypassServiceWorker(true);
+      await n.setRequestInterception(true);
+      const stories = [...Array(60)].map((_, i) => ({ id: `r${i}`, kind: "notice", stage: "archived", section: "City Hall", area: "Halifax", headline: i % 2 ? `Road work ${i}` : `Office hours ${i}`, dek: "A dek", statusLabel: "No longer updated", supersededBy: null, publishedAt: hoursBefore(i + 1) }));
+      n.on("request", r => {
+        let path = "";
+        try { path = new URL(r.url()).pathname; } catch { /* not a URL: let it through */ }
+        if (path === "/api/stories") return r.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ stories }) }).catch(() => {});
+        r.continue().catch(() => {});
+      });
+      await n.goto(`${B}/#notices`, { waitUntil: "load" });
+      const cards = want => n.waitForFunction(w => document.querySelectorAll("#nEarlier .ncard").length === w, { timeout: 10000 }, want).then(() => "", () => `never ${want} cards`);
+      const state = () => n.evaluate(() => { const b = document.getElementById("nMore"), r = b.getBoundingClientRect(); return { cards: document.querySelectorAll("#nEarlier .ncard").length, more: !b.hidden, text: b.textContent, h: r.height, w: r.width, focus: document.activeElement?.dataset.article ?? "", y: Math.round(scrollY) }; });
+      // The button this far from the top of the screen; returns where the page then is
+      const place = top => n.evaluate(t => { window.scrollBy({ top: document.getElementById("nMore").getBoundingClientRect().top - t, behavior: "instant" }); return Math.round(scrollY); }, top);
+      let why = await cards(24), s = await state();
+      ok(!why && s.more && s.text === "Show more" && s.h >= 44 && s.w >= 44, `${label}: Earlier shows 24 and a 44px Show more`, why || JSON.stringify(s));
+      let y = await place(400);
+      await n.focus("#nMore");
+      await n.keyboard.press("Enter");
+      why = await cards(48); s = await state();
+      ok(!why && s.more && s.focus === "r24" && s.y === y, `${label}: Show more by keyboard adds 24, focuses the first new one and doesn't move the page`, why || `${JSON.stringify(s)}, was at ${y}`);
+      // With only the button and the footer on screen, where a browser keeping its place would follow the button down
+      y = await place(100);
+      why = await n.click("#nMore").then(() => "", e => String(e?.message ?? e).split("\n")[0]) || await cards(60); s = await state();
+      ok(!why && !s.more && s.focus === "r48" && s.y === y, `${label}: a tap shows the rest, the button goes, and the page doesn't move`, why || `${JSON.stringify(s)}, was at ${y}`);
+      const choose = t => n.evaluate(x => document.querySelector(`#nFilters [data-nf="${x}"]`).click(), t);
+      await choose("Roads"); s = await state();
+      await choose("All"); const back = await state();
+      ok(s.cards === 24 && s.more && back.cards === 24 && back.more, `${label}: choosing a type starts Earlier at 24 again`, JSON.stringify({ roads: s, all: back }));
+      await n.close();
     }
 
     // #141, #191: Home has no tabs at any width, and "Right now" shows at every width, beside the main column from 1024px up

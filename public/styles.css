@@ -584,6 +584,7 @@ header .wx:not([hidden]) + .hnav { margin-left: 0; }
 .card.archived .k { color: var(--muted); }
 .updated-banner { margin: 16px 0 0; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 9%, transparent); font-size: 14.5px; }
 .updated-banner b { color: var(--warn); }
+.updated-banner.stopped { margin-bottom: 16px; }
 .flash-update { animation: flashUpd 2.4s ease-out; }
 @keyframes flashUpd { 0%, 30% { background: color-mix(in srgb, var(--warn) 10%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .flash-update { animation: none; } }
@@ -701,4 +702,5 @@ header .wx:not([hidden]) + .hnav { margin-left: 0; }
 .ncard.resolved .tt { color: var(--ink-muted); }
 .ncard .dk { font-size: 14px; color: var(--muted); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ncard .ft { margin-top: auto; padding-top: 4px; font-size: 12.5px; color: var(--muted); display: flex; justify-content: space-between; gap: 10px; }
+#nMore { width: fit-content; margin: 16px auto 0; }
 .n-sub { font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 34px 0 12px; }

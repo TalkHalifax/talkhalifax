@@ -137,7 +137,7 @@ const loadingMsg = () => `<div class="msg">${S.offline ? "TalkHalifax can't reac
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 document.querySelectorAll("[data-sort]").forEach(b => b.addEventListener("click", () => { S.sort = b.dataset.sort; renderArticles(); }));
-$("#nFilters").addEventListener("click", e => { const b = e.target.closest("[data-nf]"); if (b) { S.nFilter = b.dataset.nf; renderNotices(); } });
+$("#nFilters").addEventListener("click", e => { const b = e.target.closest("[data-nf]"); if (b) { S.nFilter = b.dataset.nf; S.nEarlier = 0; renderNotices(); } });
 
 // ---------- Article room ----------
 const narrow = () => window.matchMedia("(max-width: 960px)").matches;
