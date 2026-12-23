@@ -1336,17 +1336,24 @@ try {
       const state = () => n.evaluate(() => { const b = document.getElementById("nMore"), r = b.getBoundingClientRect(); return { cards: document.querySelectorAll("#nEarlier .ncard").length, more: !b.hidden, text: b.textContent, h: r.height, w: r.width, focus: document.activeElement?.dataset.article ?? "", y: Math.round(scrollY) }; });
       // The button this far from the top of the screen; returns where the page then is
       const place = top => n.evaluate(t => { window.scrollBy({ top: document.getElementById("nMore").getBoundingClientRect().top - t, behavior: "instant" }); return Math.round(scrollY); }, top);
-      let why = await cards(24), s = await state();
+      // The two seeded weather alerts come from their own request and sit above Earlier. Arriving between two reads they add
+      // 166px on a phone, and the browser moves scrollY by as much to hold the page still, so wait for them (and the fonts)
+      const settled = () => n.waitForFunction(() => document.querySelectorAll("#nActive .ncard").length === 2 && document.fonts.status === "loaded", { timeout: 10000 }).then(() => "", () => "the weather alerts or fonts never came");
+      // Where a card is on the screen: what a reader would see move
+      const cardAt = id => n.evaluate(x => Math.round(document.querySelector(`#nEarlier [data-article="${x}"]`)?.getBoundingClientRect().top ?? NaN), id);
+      let why = await cards(24) || await settled(), s = await state();
       ok(!why && s.more && s.text === "Show more" && s.h >= 44 && s.w >= 44, `${label}: Earlier shows 24 and a 44px Show more`, why || JSON.stringify(s));
-      let y = await place(400);
+      let y = await place(400), was = await cardAt("r23");
       await n.focus("#nMore");
       await n.keyboard.press("Enter");
-      why = await cards(48); s = await state();
-      ok(!why && s.more && s.focus === "r24" && s.y === y, `${label}: Show more by keyboard adds 24, focuses the first new one and doesn't move the page`, why || `${JSON.stringify(s)}, was at ${y}`);
+      why = why || await cards(48); s = await state();
+      let is = await cardAt("r23");
+      ok(!why && s.more && s.focus === "r24" && s.y === y && is === was, `${label}: Show more by keyboard adds 24, focuses the first new one and doesn't move the page`, why || `${JSON.stringify(s)}, was at ${y}; r23 on screen at ${is}, was ${was}`);
       // With only the button and the footer on screen, where a browser keeping its place would follow the button down
-      y = await place(100);
-      why = await n.click("#nMore").then(() => "", e => String(e?.message ?? e).split("\n")[0]) || await cards(60); s = await state();
-      ok(!why && !s.more && s.focus === "r48" && s.y === y, `${label}: a tap shows the rest, the button goes, and the page doesn't move`, why || `${JSON.stringify(s)}, was at ${y}`);
+      y = await place(100); was = await cardAt("r47");
+      why = why || await n.click("#nMore").then(() => "", e => String(e?.message ?? e).split("\n")[0]) || await cards(60); s = await state();
+      is = await cardAt("r47");
+      ok(!why && !s.more && s.focus === "r48" && s.y === y && is === was, `${label}: a tap shows the rest, the button goes, and the page doesn't move`, why || `${JSON.stringify(s)}, was at ${y}; r47 on screen at ${is}, was ${was}`);
       const choose = t => n.evaluate(x => document.querySelector(`#nFilters [data-nf="${x}"]`).click(), t);
       await choose("Roads"); s = await state();
       await choose("All"); const back = await state();
