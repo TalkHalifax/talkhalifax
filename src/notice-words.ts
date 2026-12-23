@@ -65,7 +65,8 @@ const DANGER = [
   "\\bboil(?:ed|ing|s)?\\b", "\\bwater[- ]quality\\b", "\\be\\.? ?coli\\b", "\\bcoliform", "\\b(?:not|non)[- ]?potable\\b", "\\bbottled water only\\b|\\bonly bottled water\\b|\\b(?:use|drink) bottled water\\b",
   // "do not drink", "told not to drink", "should not be consumed", "can't drink", "unsafe to drink", "avoid drinking"
   "(?:\\b(?:not|never|cannot|avoid\\w*|unsafe|unfit|refrain\\w*|stop)\\b|n['’]t\\b)[^.!?;]{0,30}\\b(?:drink|drinking|consum\\w*)\\b",
-  "(?:\\bnot|n['’]t)[- ]use[- ](?:the |your |any |tap |this )*(?:water|order|advisory|notice)\\b",
+  // "do not use the water", "told not to use tap water", "the water should not be used", but not Water Street
+  "(?:(?:\\bnot|n['’]t)[- ](?:to |be )?used?|\\bavoid using)[- ](?:the |your |any |tap |this )*(?:water(?! st)|order|advisory|notice)\\b", "\\bwater\\b(?! st)[^.!?;]{0,30}(?:\\bnot|n['’]t) (?:to )?be used\\b",
   "\\b(?<!hydro[- ]?)evacuat", "\\bshelter(?:ing)?[- ]in[- ]place\\b", "\\bstate of (?:local )?emergency\\b", "\\bcontaminat\\w* (?:drinking )?water\\b", "\\bwater\\b[^.!?;]{0,30}\\bcontaminat",
 ];
 const ANYWHERE = new RegExp(DANGER.join("|"), "i"), ON_TOP = new RegExp([...DANGER, "\\bcontaminat", "\\bdo[- ]not[- ]use\\b"].join("|"), "i");

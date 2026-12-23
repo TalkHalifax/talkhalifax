@@ -467,8 +467,8 @@ describe("7. weather warnings", () => {
     expect((await storyRow(WIND))!.status_label).toBe("Ended");
   });
   const bad: [string, () => Response][] = [
-    ["is down", down], ["isn't JSON", () => new Response("<html>")], ["has no features", () => Response.json({ features: [] })], ["has no list of warnings", () => Response.json({ features: [{ properties: {} }] })],
-    ["has a list that isn't one", () => Response.json({ features: [{ properties: { warnings: null } }] })], ["lists one it doesn't name", () => Response.json({ features: [{ properties: { warnings: [{ events: [{}] }] } }] })],
+    ["is down", down], ["isn't JSON", () => new Response("<html>")], ["has no features", () => Response.json({ features: [] })], ["has no list of warnings", () => Response.json({ features: [{ id: "ns-19", properties: {} }] })],
+    ["has a list that isn't one", () => Response.json({ features: [{ id: "ns-19", properties: { warnings: null } }] })], ["lists one it doesn't name", () => Response.json({ features: [{ id: "ns-19", properties: { warnings: [{ events: [{}] }] } }] })],
   ];
   it.each(bad)("count nothing from a read when the feed %s, either way", async (_, reply) => {
     await wind();
@@ -807,6 +807,9 @@ describe("a clear end beside vague words", () => {
     turnsAt(parade({ dek: "The parade starts at 6 p.m. on Sunday, Nov. 22." }), midnight("2026-11-23"));
     turnsAt(lot(), midnight("2026-12-17"));
     turnsAt(lot({ body: '["The lot is closed until the work is complete."]' }), midnight("2026-12-17"));
+    const detours = '["Detours stay in place until the street reopens."]';
+    turnsAt(row({ headline: "Spring Garden Road closed Dec. 9, 5 to 9 p.m.", body: detours }), midnight("2026-12-10"));
+    turnsAt(row({ headline: "Spring Garden Road closed", facts: fact(["When", "Dec. 9, 5 to 9 p.m."]), body: detours }), midnight("2026-12-10"));
     turnsAt(row({ headline: "Closed until Dec. 9", body: '["Access is limited until repairs are complete."]' }), midnight("2026-12-10"));
   });
   it("takes \"for the duration of\" as saying nothing either way", () => {
@@ -949,8 +952,9 @@ describe("any mention of danger is danger, but for a complete denial", () => {
   const repair = (text: string) => row({ id: "hw-t", section: "Halifax Water", headline: "Valve repair on Tamsin Lane", body: JSON.stringify([text]) });
   it.each(["There is no change to the boil-water advisory.", "This repair does not affect the boil-water advisory.", "This is not related to the evacuation order.", "The boil-water advisory is not expected to be lifted until Friday.",
     "Residents are told not to drink the tap water.", "The water should not be consumed.", "You must not drink the water.", "You can't drink the water.", "The water is not potable.", "Non-potable water only.", "Tests found E. coli in the water.",
+    "Residents are told not to use the tap water.", "The water should not be used for any purpose.", "Avoid using the water.",
     "No boil-water advisory is in effect for Dartmouth.", "No boil-water advisory has been lifted.", "The building was evacuated Tuesday night.", "Water quality may be affected."])("danger: %s", text => expect(retires(repair(text), YEARS)).toBe(false));
-  it.each(["No boil-water advisory is in effect.", "No boil water advisory has been issued", "There is no boil-water advisory. Water quality is not affected.", "No boil-water advisory is needed at this time.", "A boil-water advisory is not required.", "This is not a boil-water advisory.",
+  it.each(["Do not use the sidewalk.", "Avoid using the sidewalk.", "Water Street should not be used.", "No boil-water advisory is in effect.", "No boil water advisory has been issued", "There is no boil-water advisory. Water quality is not affected.", "No boil-water advisory is needed at this time.", "A boil-water advisory is not required.", "This is not a boil-water advisory.",
     "There will be no impact on water quality.", "No change to water quality", "There is no boil-water advisory in effect and water quality is not affected."])("not: %s", text => expect(retires(repair(text), YEARS)).toBe(true));
 });
 

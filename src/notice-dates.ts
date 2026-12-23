@@ -217,7 +217,8 @@ function latestDate(parts: string[], published: number) {
   const end = !!until || event || last.some(m => m.role === "end");
   /** An end that's about the whole notice, and not only the hours of one day in it. */
   const firm = !!until || last.some(m => m.role === "end" && !m.hours);
-  const clear = !!until || last.some(m => m.clear) || (event && !parts.some(t => UNTIL_WORK.test(t) || UNPLANNED.test(t)));
+  const dayWithHours = event || last.some(m => m.role === "end" && m.hours);
+  const clear = !!until || last.some(m => m.clear) || (dayWithHours &&!parts.some(t => UNTIL_WORK.test(t) || UNPLANNED.test(t)));
   // A date given as a start stays one, even if it's also listed plainly, until something says it's the end
   const start = !end && last.some(m => m.role === "start");
   if (until) day = until;
